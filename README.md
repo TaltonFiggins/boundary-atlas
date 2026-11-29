@@ -264,6 +264,11 @@ No key needed. The MCP endpoint is `https://boundarymcp.com/mcp`.
 - **Claude app (claude.ai or desktop):** Settings → Connectors → Add custom connector, with the URL above.
 - **ChatGPT (developer mode):** add a custom connector with the URL above and no authentication.
 
+## Licence
+
+The code is under the [MIT licence](LICENSE). The boundary data keeps each source's own terms: `data_freshness` and
+`get_geography` return the source and licence for every record.
+
 ## Attribution
 
 - Source: U.S. Census Bureau.
