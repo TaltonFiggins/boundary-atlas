@@ -2,6 +2,8 @@
 
 (Formerly Election Atlas; the Python package keeps that name.)
 
+[![Boundary Atlas MCP connector](https://glama.ai/mcp/connectors/io.github.TaltonFiggins/boundary-atlas/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.TaltonFiggins/boundary-atlas)
+
 US and Canadian boundaries and lookups, served over MCP so Claude, ChatGPT, Cursor, Codex and other agents can use
 them: cities and towns, ZIP codes, counties, towns and townships, congressional and state legislative districts
 (the 2026 maps), voting precincts, and Canadian provinces, ridings and polling divisions. Agents find what contains
