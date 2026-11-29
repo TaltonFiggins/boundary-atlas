@@ -1,0 +1,1300 @@
+from __future__ import annotations
+
+import html
+import json
+
+import pytest
+import shapely
+from starlette.testclient import TestClient
+
+from election_atlas import demo, server, site
+
+
+@pytest.fixture
+def client():
+    # host=0.0.0.0 as in production (the SDK only pins the Host header for localhost binds)
+    app = server.OpenAccess(server.mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0"))
+    with TestClient(app, client=("203.0.113.7", 5000)) as c:
+        yield c
+
+
+# ---------- page ----------
+
+def test_demo_page_is_free_with_a_donate_link(client, monkeypatch):
+    monkeypatch.setenv("DONATE_URL", "https://donate.stripe.com/test_123")
+    r = client.get("/demo")
+    assert r.status_code == 200
+    assert "maplibre-gl@4.7.1" in r.text                       # pinned version
+    assert "https://donate.stripe.com/test_123" in r.text
+    assert "Add to your agent (free)" in r.text
+    assert "$25" not in r.text and "Bearer" not in r.text and "Subscribe" not in r.text
+    assert "https://atlas.test/mcp" in r.text                   # install snippets point at PUBLIC_URL
+    assert "approximation of USPS ZIP Codes" in r.text or "ZCTA" in r.text
+
+
+def test_demo_page_escapes_injected_config(client, monkeypatch):
+    monkeypatch.setenv("DONATE_URL", "https://x.test/</script><script>alert(1)</script>")
+    r = client.get("/demo")
+    assert "</script><script>alert(1)" not in r.text
+
+
+# ---------- lookups ----------
+
+def test_zip_lookup_draws_zcta_precincts_county_and_districts(client):
+    r = client.get("/demo/api/lookup", params={"zip": "07102"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["zcta"]["id"] == "us:zcta:07102"
+    assert "approximation of USPS ZIP Codes" in d["zcta"]["note"]
+    layers = d["layers"]
+    assert [f["id"] for f in layers["zcta"]["features"]] == ["us:zcta:07102"]
+    precincts = {f["id"]: f["properties"] for f in layers["precinct"]["features"]}
+    assert set(precincts) == {"us:precinct:34013A", "us:precinct:34013B"}
+    assert precincts["us:precinct:34013A"]["share"] == 0.6
+    assert precincts["us:precinct:34013B"]["districts"]["congressional_district"]["id"] == "us:congressional_district:3410"
+    # Each district is drawn as its part of the ZIP (an area to colour), with who holds it and a label point inside.
+    zip_shape = shapely.from_geojson(json.dumps(layers["zcta"]["features"][0]["geometry"]))
+    cds = {f["id"]: f for f in layers["congressional_district"]["features"]}
+    assert set(cds) == {"us:congressional_district:3410", "us:congressional_district:3408"}
+    parts = {k: shapely.from_geojson(json.dumps(f["geometry"])) for k, f in cds.items()}
+    assert all(g.geom_type in ("Polygon", "MultiPolygon") and zip_shape.buffer(1e-6).contains(g) for g in parts.values())
+    assert abs(parts["us:congressional_district:3410"].area / zip_shape.area - 0.75) < 0.01   # CD 10 / CD 8 split at -74.17
+    ten = cds["us:congressional_district:3410"]["properties"]
+    assert ten["who"] == "Test Rep Ten" and ten["share"] == 0.9
+    assert parts["us:congressional_district:3410"].contains(shapely.Point(ten["lx"], ten["ly"]))
+    assert cds["us:congressional_district:3408"]["properties"]["who"] == ""        # vacant
+    # Each is also sent whole, as a closed shape with its own box (the map tints it and can zoom out to it): the
+    # ZIP part lies inside it, and the two districts still meet on the line at lon -74.17.
+    wholes = {f["id"]: f for f in layers["congressional_district_whole"]["features"]}
+    assert set(wholes) == set(cds)
+    for gid, f in wholes.items():
+        g = shapely.from_geojson(json.dumps(f["geometry"]))
+        assert g.geom_type in ("Polygon", "MultiPolygon") and g.buffer(1e-6).contains(parts[gid])
+        assert g.area > parts[gid].area * 1.5 and len(f["properties"]["bbox"]) == 4
+        assert -74.17 in {round(x, 5) for x, _ in shapely.get_coordinates(g)}
+    # A district covering the whole ZIP is an area (the whole ZIP in one colour) inside its whole shape.
+    for level in ("county", "state_senate_district", "state_house_district", "county_district"):
+        assert len(layers[level]["features"]) == 1 and len(layers[level + "_whole"]["features"]) == 1
+        whole = shapely.from_geojson(json.dumps(layers[level + "_whole"]["features"][0]["geometry"]))
+        assert whole.buffer(1e-6).contains(zip_shape)
+        assert d["summary"][level][0]["share"] == 1.0
+    assert layers["state_senate_district"]["features"][0]["properties"]["who"] == "Senator Twenty-Nine"
+    # City council wards and the county board district, with their members.
+    wards = {f["properties"]["name"]: f["properties"] for f in layers["council_district"]["features"]}
+    assert set(wards) == {"Ward 1", "Ward 2"} and wards["Ward 1"]["who"] == "Council One" and wards["Ward 2"]["who"] == ""
+    assert d["summary"]["council_district"][0]["body"] == "Newark Municipal Council"
+    assert d["summary"]["council_district"][0]["officials"] == [
+        {"name": "Council One", "office": "Council Member", "website": "https://www.newarknj.gov/council",
+         "note": "From Newark's own official roster, read 2026-11-20. Seats change after each election: confirm on the linked website."}]
+    assert "officials" not in d["summary"]["council_district"][1]
+    assert d["summary"]["council_district"][1]["body"] == "Newark Municipal Council"
+    assert d["summary"]["county_district"][0]["officials"][0]["name"] == "Commissioner Three"
+    # Each precinct's part inside the ZIP, for the strong fill (the fixture precincts lie inside the ZIP).
+    inside = {f["id"]: shapely.from_geojson(json.dumps(f["geometry"])) for f in layers["precinct_in_zip"]["features"]}
+    assert set(inside) == set(precincts)
+    assert all(zip_shape.buffer(1e-6).contains(g) for g in inside.values())
+    s = d["summary"]
+    assert [x["share"] for x in s["congressional_district"]] == [0.9, 0.1]
+    assert s["precinct"]["count"] == 2
+    tools = [c["tool"] for c in d["calls"]]
+    assert tools[:2] == ["locate_point", "related_geographies"]
+    # zcta, precincts; 2 wards, county board district, county, 2 CDs, senate, house
+    assert tools.count("get_boundaries") == 2 + 2 + 1 + 1 + 2 + 1 + 1
+    assert d["limits"]["hour"] == demo._limits()[0] - 1
+
+
+def test_sliver_district_is_listed_not_drawn(client, monkeypatch):
+    """A district that only grazes the ZIP's edge isn't a split: the ZIP is drawn as its one real district."""
+    from election_atlas import demo as d
+    monkeypatch.setattr(d, "MIN_CONTEXT_SHARE", 0.2)           # CD 8's 10% of the ZIP now counts as a sliver
+    r = client.get("/demo/api/lookup", params={"zip": "07102"}).json()
+    assert [f["id"] for f in r["layers"]["congressional_district"]["features"]] == ["us:congressional_district:3410"]
+    assert [f["id"] for f in r["layers"]["congressional_district_whole"]["features"]] == ["us:congressional_district:3410"]
+    assert len(r["summary"]["congressional_district"]) == 2    # still listed in the panel
+
+
+def test_point_lookup_carries_the_address_cards(client):
+    """A point's answer comes with the cards /lookup shows: its districts and who holds them, most local first."""
+    d = client.get("/demo/api/lookup", params={"lat": "40.742", "lon": "-74.19"}).json()
+    cards = [(c["label"], c["name"]) for c in d["point"]["cards"]]
+    assert ("City council district", "Ward 1") in cards and ("Council Member", "Council One") in cards
+    assert ("County board district", "District 3") in cards and ("County Commissioner", "Commissioner Three") in cards
+    member = next(c for c in d["point"]["cards"] if c["label"] == "Council Member")
+    assert member["detail"] == "Ward 1" and member["url"] == "https://www.newarknj.gov/council"
+    ward = next(c for c in d["point"]["cards"] if c["label"] == "City council district")
+    assert ward["detail"] == "Newark Municipal Council"
+    labels = [c["label"] for c in d["point"]["cards"]]
+    assert labels.index("Mayor") < labels.index("Council Member") < labels.index("County Commissioner") < labels.index("U.S. Representative")
+
+
+def test_addresses_are_posted_not_put_in_the_url(client, monkeypatch):
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "1 BROAD ST, NEWARK, NJ, 07102",
+                                                    "lat": 40.728, "lon": -74.17})
+    r = client.post("/demo/api/lookup", json={"address": "1 Broad St, Newark NJ"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["point"]["address"] == "1 BROAD ST, NEWARK, NJ, 07102"
+    assert ("City council district", "Ward 2") in [(c["label"], c["name"]) for c in d["point"]["cards"]]
+    assert client.post("/demo/api/lookup", content=b"not json").status_code == 400
+    page = client.get("/demo").text
+    assert "method: 'POST'" in page and "sessionStorage.getItem('ba:q')" in page
+    assert "sessionStorage.setItem('ba:q'" in client.get("/lookup").text     # the lookup form hands off to the map
+
+
+def test_tool_calls_are_trimmed_for_display(client):
+    d = client.get("/demo/api/lookup", params={"zip": "07102"}).json()
+    precinct_call = next(c for c in d["calls"] if c["args"].get("children_level") == "precinct")
+    assert precinct_call["args"] == {"id": "us:zcta:07102", "detail": "medium", "children_level": "precinct",
+                                     "include_districts": True}
+    ring = precinct_call["result"]["geojson"]["features"][0]["geometry"]["coordinates"][0]
+    assert isinstance(ring[-1], str) and "more positions" in ring[-1]
+
+
+def test_zip_results_match_locate_point(client):
+    """Every precinct the demo draws for a ZIP contains the point locate_point reports inside it."""
+    d = client.get("/demo/api/lookup", params={"zip": "07102"}).json()
+    for lat, lon, want in ((40.735, -74.19, "us:precinct:34013A"), (40.735, -74.17, "us:precinct:34013B")):
+        hits = {r["id"] for r in server.locate_point(lat, lon)["results"]}
+        assert want in hits and "us:zcta:07102" in hits
+        assert want in {f["id"] for f in d["layers"]["precinct"]["features"]}
+
+
+def test_point_lookup_marks_the_point(client):
+    r = client.get("/demo/api/lookup", params={"lat": "40.735", "lon": "-74.19"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["point"]["lat"] == 40.735
+    assert any(x["id"] == "us:precinct:34013A" for x in d["point"]["located"])
+    assert d["calls"][0]["tool"] == "locate_point"
+    assert d["zcta"]["code"] == "07102"
+
+
+def test_address_lookup_uses_geocoder(client, monkeypatch):
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "1 BROAD ST, NEWARK, NJ, 07102",
+                                                    "lat": 40.735, "lon": -74.17})
+    r = client.get("/demo/api/lookup", params={"address": "1 Broad St, Newark NJ"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["point"]["address"] == "1 BROAD ST, NEWARK, NJ, 07102"
+    assert d["calls"][0]["tool"].startswith("Census Geocoder")
+    assert any(x["id"] == "us:precinct:34013B" for x in d["point"]["located"])
+
+
+@pytest.mark.parametrize("params,status", [
+    ({"zip": "7102"}, 400),
+    ({"zip": "07102,07103"}, 400),
+    ({"zip": "99999"}, 404),
+    ({"zip": "07102", "detail": "high"}, 400),
+    ({"zip": "07102", "address": "1 Broad St Newark NJ"}, 400),
+    ({}, 400),
+    ({"lat": "51.5", "lon": "-0.12"}, 400),   # London: outside the US
+    ({"lat": "abc", "lon": "1"}, 400),
+    ({"address": "x"}, 400),
+    ({"lat": "40.7"}, 400),                   # lat without lon
+    ({"zip": "\uff10\uff17\uff11\uff10\uff12"}, 400),   # fullwidth digits aren't a ZIP
+])
+def test_bad_requests(client, params, status):
+    r = client.get("/demo/api/lookup", params=params)
+    assert r.status_code == status, r.text
+    assert "error" in r.json()
+
+
+def test_low_detail_is_allowed(client):
+    assert client.get("/demo/api/lookup", params={"zip": "07102", "detail": "low"}).status_code == 200
+
+
+# ---------- limits ----------
+
+def test_hourly_limit_returns_429_with_retry_after(client, monkeypatch):
+    monkeypatch.setenv("DEMO_PER_HOUR", "3")
+    for _ in range(3):
+        assert client.get("/demo/api/lookup", params={"zip": "07102"}).status_code == 200
+    r = client.get("/demo/api/lookup", params={"zip": "07102"})
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) > 0
+    assert "Hourly demo limit" in r.json()["error"]
+    assert r.json()["kind"] == "limit" and r.json()["mcp_url"] == "https://atlas.test/mcp"
+
+
+def test_daily_limit(monkeypatch):
+    monkeypatch.setenv("DEMO_PER_HOUR", "100")
+    monkeypatch.setenv("DEMO_PER_DAY", "5")
+    lim = demo.RateLimiter()
+    t = 1_000_000.0
+    for i in range(5):   # spread over the day so the hourly window never fills
+        ok, *_ = lim.acquire("a", now=t + i * 7200)
+        lim.release("a")
+        assert ok
+    ok, retry, reason = lim.acquire("a", now=t + 5 * 7200)
+    assert not ok and "Daily" in reason and retry > 0
+    ok, *_ = lim.acquire("a", now=t + 86400 + 1)   # the first hit has aged out
+    assert ok
+
+
+def test_one_lookup_in_flight_per_client():
+    lim = demo.RateLimiter()
+    assert lim.acquire("a")[0]
+    ok, _, reason = lim.acquire("a")
+    assert not ok and "One lookup at a time" in reason
+    assert lim.acquire("b")[0]          # other visitors aren't blocked
+    lim.release("a")
+    assert lim.acquire("a")[0]
+
+
+def test_limits_are_per_ip_and_proxy_headers_need_opt_in(client, monkeypatch):
+    monkeypatch.setenv("DEMO_PER_HOUR", "1")
+    assert client.get("/demo/api/lookup", params={"zip": "07102"},
+                      headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 200
+    # Spoofed header is ignored by default: same bucket (the socket address), so this is limited.
+    assert client.get("/demo/api/lookup", params={"zip": "07102"},
+                      headers={"X-Forwarded-For": "198.51.100.2"}).status_code == 429
+    monkeypatch.setenv("DEMO_TRUST_PROXY", "1")
+    assert client.get("/demo/api/lookup", params={"zip": "07102"},
+                      headers={"X-Forwarded-For": "198.51.100.3, 10.0.0.1"}).status_code == 200
+    # With DEMO_TRUST_PROXY=1 the bucket is the entry the proxy appended (the last); a visitor-supplied first entry
+    # can't open a new bucket.
+    assert client.get("/demo/api/lookup", params={"zip": "07102"},
+                      headers={"X-Forwarded-For": "203.0.113.9, 10.0.0.1"}).status_code == 429
+
+
+def _req(headers: dict, host: str = "10.0.0.2"):
+    from starlette.requests import Request
+    return Request({"type": "http", "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+                    "client": (host, 1234)})
+
+
+def test_client_ip_trust_modes(monkeypatch):
+    spoof = {"X-Forwarded-For": "1.1.1.1, 9.9.9.9", "CF-Connecting-IP": "2.2.2.2", "Fly-Client-IP": "3.3.3.3"}
+    monkeypatch.delenv("DEMO_TRUST_PROXY", raising=False)
+    assert demo.client_ip(_req(spoof)) == "10.0.0.2"
+    monkeypatch.setenv("DEMO_TRUST_PROXY", "1")
+    assert demo.client_ip(_req(spoof)) == "9.9.9.9"
+    monkeypatch.setenv("DEMO_TRUST_PROXY", "fly-client-ip")
+    assert demo.client_ip(_req(spoof)) == "3.3.3.3"
+    assert demo.client_ip(_req({"CF-Connecting-IP": "2.2.2.2"})) == "10.0.0.2"   # only the named header
+
+
+def test_limiter_forgets_idle_and_caps_clients():
+    lim = demo.RateLimiter(max_clients=3)
+    t = 1_000_000.0
+    for i, c in enumerate("abcde"):
+        assert lim.acquire(c, now=t + i)[0]
+        lim.release(c)
+    assert list(lim.hits) == ["c", "d", "e"]          # oldest past the cap dropped
+    assert lim.acquire("f", now=t + 86400 + 10)[0]    # a day later: the idle ones go
+    assert list(lim.hits) == ["f"]
+
+
+def test_global_pending_cap(monkeypatch):
+    monkeypatch.setattr(demo, "MAX_PENDING", 2)
+    lim = demo.RateLimiter()
+    assert lim.acquire("a")[0] and lim.acquire("b")[0]
+    ok, retry, reason = lim.acquire("c")
+    assert not ok and "busy" in reason and retry > 0
+    lim.release("a")
+    assert lim.acquire("c")[0]
+
+
+# ---------- what the demo refuses to do ----------
+
+def test_guard_refuses_bulk_and_high_detail():
+    state = {"id": "us:state:34", "level": "state"}
+    zcta = {"id": "us:zcta:07102", "level": "zcta"}
+    county = {"id": "us:county:34013", "level": "county"}
+    with pytest.raises(demo.DemoError):
+        demo.guard_boundaries(state, "precinct", "medium")
+    with pytest.raises(demo.DemoError):
+        demo.guard_boundaries({"id": "us:country:US", "level": "country"}, "county", "low")
+    with pytest.raises(demo.DemoError):
+        demo.guard_boundaries(county, "precinct", "medium")
+    with pytest.raises(demo.DemoError):
+        demo.guard_boundaries(zcta, "county", "medium")
+    with pytest.raises(demo.DemoError):
+        demo.guard_boundaries(zcta, None, "high")
+    demo.guard_boundaries(zcta, "precinct", "medium")
+    demo.guard_boundaries(state, None, "low")
+
+
+def test_no_generic_tool_or_download_route(client):
+    assert client.get("/demo/api/boundaries", params={"id": "us:state:34"}).status_code == 404
+    r = client.get("/v1/boundaries.geojson", params={"id": "us:state:34", "children_level": "precinct"})
+    assert r.status_code == 403   # unsigned
+
+
+MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+
+
+def _mcp(client, method="tools/list", params=None, headers=None):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})}
+    return client.post("/mcp", json=body, headers={**MCP_HEADERS, **(headers or {})})
+
+
+def test_mcp_is_open_without_a_key(client):
+    r = _mcp(client)
+    assert r.status_code == 200, r.text
+    names = {t["name"] for t in r.json()["result"]["tools"]}
+    assert {"locate_point", "get_boundaries", "related_geographies"} <= names
+    r = _mcp(client, "tools/call", {"name": "locate_point", "arguments": {"lat": 40.735, "lon": -74.19}})
+    assert r.status_code == 200 and "us:zcta:07102" in r.text
+
+
+def test_mcp_refuses_a_bad_key_instead_of_falling_back(client):
+    r = _mcp(client, headers={"authorization": "Bearer ea_live_not_a_real_key"})
+    assert r.status_code == 401
+    assert "remove the Authorization header" in r.json()["error"]
+
+
+def test_mcp_is_rate_limited_per_ip(client, monkeypatch):
+    monkeypatch.setenv("MCP_PER_MINUTE", "3")
+    monkeypatch.setenv("DONATE_URL", "https://donate.test/x")
+    for _ in range(3):
+        assert _mcp(client).status_code == 200
+    r = _mcp(client)
+    assert r.status_code == 429
+    assert int(r.headers["retry-after"]) > 0
+    assert "per minute" in r.json()["error"] and r.json()["support"] == "https://donate.test/x"
+
+
+def test_open_limiter_daily_and_inflight_caps(monkeypatch):
+    monkeypatch.setenv("T_MIN", "100")
+    monkeypatch.setenv("T_DAY", "3")
+    lim = server.OpenLimiter("T_MIN", 0, "T_DAY", 0, 2, "calls")
+    assert lim.acquire("a", now=1000)[0] and lim.acquire("a", now=1001)[0]
+    ok, _, reason = lim.acquire("a", now=1002)
+    assert not ok and "at once" in reason            # two in flight
+    lim.release("a"); lim.release("a")
+    assert lim.acquire("a", now=1003)[0]
+    lim.release("a")
+    ok, retry, reason = lim.acquire("a", now=1004)
+    assert not ok and "Daily" in reason and retry > 80000
+    assert lim.acquire("a", now=1000 + 86401)[0]      # the first call aged out
+    assert lim.acquire("b", now=1004)[0]              # other callers unaffected
+
+
+def test_anonymous_download_links_work_and_are_limited(client, monkeypatch):
+    monkeypatch.setitem(server._HTTP, "on", True)
+    token = server._KEY.set(server._anon_id("203.0.113.7"))
+    try:
+        res = server.get_boundaries("us:state:34", children_level="precinct", inline_max_kb=0)
+    finally:
+        server._KEY.reset(token)
+    url = res["download_url"]
+    assert "k=anon" in url and "203.0.113.7" not in url
+    path = url.split("https://atlas.test", 1)[1]
+    r = client.get(path)
+    assert r.status_code == 200 and r.json()["type"] == "FeatureCollection"
+    monkeypatch.setenv("DOWNLOADS_PER_MINUTE", "1")
+    assert client.get(path).status_code == 429
+    assert client.get(path.replace("sig=", "sig=0")).status_code == 403   # tampered
+
+
+def test_llms_txt(client):
+    r = client.get("/llms.txt")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
+    t = r.text
+    assert t.startswith("# Boundary Atlas\n\n> ")                   # llmstxt.org: H1, then a blockquote summary
+    assert "https://atlas.test/mcp" in t and "claude mcp add --transport http boundary-atlas" in t
+    assert "/city/<state>/<name>" in t and "Election Atlas" not in t
+    assert "https://atlas.test/llms-full.txt" in t
+    for name in site.TOOLS:
+        assert f"`{name}`" in t
+    assert "support it" not in t.lower()                              # no DONATE_URL set
+
+
+def test_llms_full_txt_has_guide_tools_and_coverage(client, monkeypatch):
+    monkeypatch.setattr(site, "_COUNTS", None)
+    t = client.get("/llms-full.txt").text
+    assert "## How to use the tools well" in t and "related_geographies" in t
+    for name in site.TOOLS:
+        assert f"### {name}(" in t                                      # every tool, with its parameters
+    assert "### locate_point(lat: float, lon: float" in t
+    assert "- ZIP codes (ZCTAs): 1" in t                                # live counts from the fixture atlas
+    assert "Keep the attribution" in t
+
+
+def test_home_page_is_crawlable_with_structured_data(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    t = r.text
+    assert "<h1>Boundaries for AI agents.</h1>" in t and "Election Atlas" not in t
+    assert "What people use it for" in t and "voting precincts" in t
+    assert '<link rel=canonical href="https://atlas.test/">' in t and 'og:image" content="https://atlas.test/og.jpg"' in t
+    ld = json.loads(t.split('<script type="application/ld+json">', 1)[1].split("</script>", 1)[0])
+    types = {g["@type"] for g in ld["@graph"]}
+    assert {"WebSite", "SoftwareApplication", "Dataset", "FAQPage"} <= types
+    faq = next(g for g in ld["@graph"] if g["@type"] == "FAQPage")
+    assert len(faq["mainEntity"]) == len(site.FAQ)
+    assert all("{" not in q["acceptedAnswer"]["text"] for q in faq["mainEntity"])   # every placeholder filled
+    for q, _ in site.FAQ:
+        assert html.escape(q) in t                                      # the same FAQ is visible on the page
+
+
+def test_robots_sitemap_and_share_image(client):
+    robots = client.get("/robots.txt").text
+    assert "User-agent: GPTBot" in robots and "User-agent: ClaudeBot" in robots
+    assert "Disallow: /mcp" in robots and "Sitemap: https://atlas.test/sitemap.xml" in robots
+    sm = client.get("/sitemap.xml")
+    assert sm.headers["content-type"].startswith("application/xml") and "<sitemapindex" in sm.text
+    for kind in ("pages", "zips"):
+        assert f"<loc>https://atlas.test/sitemap-{kind}.xml</loc>" in sm.text
+    pages_sm = client.get("/sitemap-pages.xml").text
+    for path in ("/", "/demo", "/states", "/llms.txt", "/llms-full.txt", "/state/nj", "/congressional-district/nj-10",
+                 "/congressional-district/nj-08"):
+        assert f"<loc>https://atlas.test{path}</loc>" in pages_sm
+    assert "<loc>https://atlas.test/zip/07102</loc>" in client.get("/sitemap-zips.xml").text
+    og = client.get("/og.jpg")
+    assert og.status_code == 200 and og.content[:3] == b"\xff\xd8\xff"
+
+
+def test_plugin_skill_matches_the_agent_guide():
+    from importlib import resources
+    from pathlib import Path
+    guide = resources.files("election_atlas").joinpath("agent_guide.md").read_text()
+    skill = (Path(__file__).parents[1] / "plugins/election-atlas/skills/election-atlas/SKILL.md").read_text()
+    assert skill.split("\n---\n", 1)[1].strip() == guide.strip()
+
+
+# ---------- ZCTA support in the MCP tools ----------
+
+def test_get_boundaries_precincts_in_a_zcta():
+    res = server.get_boundaries("us:zcta:07102", children_level="precinct", include_districts=True)
+    assert {f["id"] for f in res["geojson"]["features"]} == {"us:precinct:34013A", "us:precinct:34013B"}
+    assert "ZCTA" in res["selection"]
+
+
+def test_related_geographies_for_a_zcta():
+    res = server.related_geographies("us:zcta:07102", level="congressional_district")
+    assert [(r["id"], r["weight"]) for r in res["results"]] == [
+        ("us:congressional_district:3410", 0.9), ("us:congressional_district:3408", 0.1)]
+
+
+def test_locate_point_reports_the_zcta():
+    res = server.locate_point(40.735, -74.19)
+    assert "us:zcta:07102" in {r["id"] for r in res["results"]}
+
+
+def test_trim_keeps_structure():
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}
+        for _ in range(5)]}
+    t = demo.trim(fc)
+    assert len(t["features"]) == 3 and "3 more features" in t["features"][-1]
+    assert t["features"][0]["geometry"]["coordinates"][0][-1] == "… 3 more positions"
+    assert json.dumps(t)
+
+
+def test_busy_429_is_marked_busy_without_upsell(client, monkeypatch):
+    monkeypatch.setattr(demo, "client_ip", lambda request: "visitor")
+    monkeypatch.setattr(demo.LIMITER, "busy", {"visitor"})
+    r = client.get("/demo/api/lookup", params={"zip": "07102"})
+    assert r.status_code == 429
+    assert r.json()["kind"] == "busy" and "mcp_url" not in r.json()
+
+
+
+# ---------- fact pages (GEO) ----------
+
+def _ld(page: str) -> list[dict]:
+    return json.loads(page.split('<script type="application/ld+json">', 1)[1].split("</script>", 1)[0])["@graph"]
+
+
+def test_zip_page_answers_the_district_question(client):
+    r = client.get("/zip/07102")
+    assert r.status_code == 200 and r.headers["cache-control"].startswith("public")
+    t = r.text
+    answer = ("ZIP code 07102 is in Newark (90% of residents), in Essex County, New Jersey. 10% of its residents live "
+              "outside city limits. It is in New Jersey's 10th congressional district (90%) and New Jersey's 8th "
+              "congressional district (10%). Its state senate district is State Senate District 29; its state house "
+              "district is Assembly District 29.")
+    assert html.escape(answer) in t
+    assert "General Assembly District 29" not in t                       # fixture names it "Assembly District 29"
+    assert '<link rel=canonical href="https://atlas.test/zip/07102">' in t
+    assert 'href="/congressional-district/nj-10"' in t and 'href="/state/nj"' in t and 'href="/demo?zip=07102"' in t
+    assert 'related_geographies(id="us:zcta:07102")' in html.unescape(t)
+    ld = {g["@type"]: g for g in _ld(t)}
+    assert [q["name"] for q in ld["FAQPage"]["mainEntity"]] == [
+        "What city and county is ZIP code 07102 in?", "What congressional district is ZIP code 07102 in?"]
+    assert ld["FAQPage"]["mainEntity"][0]["acceptedAnswer"]["text"] == answer
+    assert ld["Place"]["address"]["addressLocality"] == "Newark"
+    assert 'href="/city/nj/newark"' in t
+    assert ld["Place"]["address"]["postalCode"] == "07102"
+    assert [i["name"] for i in ld["BreadcrumbList"]["itemListElement"]] == ["Home", "New Jersey", "ZIP 07102"]
+
+
+def test_district_and_state_pages(client):
+    t = client.get("/congressional-district/nj-10").text
+    assert "<h1>New Jersey&#x27;s 10th congressional district (NJ-10)</h1>" in t
+    assert 'href="/zip/07102"' in t and "Essex County" in t
+    assert client.get("/congressional-district/NJ-10").status_code == 200   # case-insensitive
+    s = client.get("/state/nj").text
+    assert "New Jersey has 2 congressional districts" in s and 'href="/zip/07102"' in s
+    assert 'href="/congressional-district/nj-08"' in s
+    assert 'href="/state/nj"' in client.get("/states").text
+
+
+@pytest.mark.parametrize("url", ["/zip/99999", "/zip/abcde", "/zip/0710", "/congressional-district/nj-99",
+                                 "/congressional-district/zz-01", "/congressional-district/nj", "/state/zz", "/state/new"])
+def test_fact_pages_404_cleanly(client, url):
+    r = client.get(url)
+    assert r.status_code == 404 and "<h1>Not found</h1>" in r.text
+
+
+def test_ordinals_and_district_labels():
+    from election_atlas import pages
+    assert [pages.place_name(n) for n in ("Newark city", "Anchorage Municipality", "Manhattan borough", "Chicago city")] == [
+        "Newark", "Anchorage", "Manhattan", "Chicago"]
+    assert pages.statistical("Los Angeles CCD") and pages.statistical("Anchorage census subarea")
+    assert not pages.statistical("Newark city") and not pages.statistical("Evanston township")
+    assert [pages.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111)] == [
+        "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]
+    assert pages.cd_label("3410", "NJ", short=True) == "NJ-10"
+    assert pages.cd_slug("1198", "DC") == "dc-al" and pages.cd_slug("0200", "AK") == "ak-al"
+
+
+def test_home_links_states_and_verification_meta(client, monkeypatch):
+    monkeypatch.setenv("GOOGLE_SITE_VERIFICATION", "g-token-123")
+    monkeypatch.setenv("BING_SITE_VERIFICATION", "b-token-456")
+    t = client.get("/").text
+    assert 'href="/state/nj"' in t and 'href="/zip/90210"' in t and 'href="/city/il/chicago"' in t
+    assert '<meta name="google-site-verification" content="g-token-123">' in t
+    assert '<meta name="msvalidate.01" content="b-token-456">' in t
+    assert "/zip/<5-digit ZIP>" in client.get("/llms.txt").text
+
+
+def test_indexnow_key_file(client, monkeypatch):
+    assert client.get("/indexnow.txt").status_code == 404
+    monkeypatch.setenv("INDEXNOW_KEY", "abc123def456")
+    r = client.get("/indexnow.txt")
+    assert r.status_code == 200 and r.text == "abc123def456"
+
+
+
+def test_city_page(client):
+    r = client.get("/city/nj/newark")
+    assert r.status_code == 200
+    t = html.unescape(r.text)
+    assert ("Newark is a city in Essex County, New Jersey, with 311,549 residents in 2020. It spans 2 congressional "
+            "districts: NJ-10 (85%) and NJ-08 (15%). Its state senate district is State Senate District 29; its state "
+            "house district is Assembly District 29.") in t
+    assert 'href="/zip/07102"' in t and "07102</a> (90%)" in t
+    assert 'related_geographies(id="us:place:3451000")' in t
+    ld = {g["@type"]: g for g in _ld(r.text)}
+    assert ld["City"]["name"] == "Newark, New Jersey"
+    assert "https://atlas.test/city/nj/newark" in client.get("/sitemap-cities.xml").text
+    assert 'href="/city/nj/newark"' in client.get("/state/nj").text
+    assert client.get("/city/nj/nowhere").status_code == 404
+
+
+def test_related_geographies_lists_zips_in_a_city_or_county():
+    res = server.related_geographies("us:place:3451000", level="zcta")
+    assert [(r["id"], r["weight"]) for r in res["results"]] == [("us:zcta:07102", 0.9)]
+    assert "ZIP codes" in res["direction"]
+    res = server.related_geographies("us:county:34013", level="zcta")
+    assert [r["id"] for r in res["results"]] == ["us:zcta:07102"]
+    res = server.related_geographies("us:place:3451000")
+    assert {r["level"] for r in res["results"]} == {"county", "congressional_district", "state_senate_district",
+                                                    "state_house_district"}
+
+
+def test_locate_point_returns_the_city():
+    res = server.locate_point(40.735, -74.18)
+    assert "us:place:3451000" in {r["id"] for r in res["results"]}
+
+
+# ---------- address lookup ----------
+
+def test_lookup_page_is_crawlable(client):
+    r = client.get("/lookup")
+    assert r.status_code == 200
+    t = r.text
+    assert "<h1>What city, county and districts am I in?</h1>" in t
+    assert {g["@type"] for g in _ld(t)} >= {"FAQPage", "WebApplication", "BreadcrumbList"}
+    assert 'href="/lookup"' in client.get("/").text
+
+
+def test_lookup_api_by_address(client, monkeypatch):
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "1 BROAD ST, NEWARK, NJ, 07102",
+                                                    "lat": 40.735, "lon": -74.18})
+    r = client.post("/api/address", json={"address": "1 Broad St, Newark NJ"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["matched_address"] == "1 BROAD ST, NEWARK, NJ, 07102"
+    cards = {i["label"]: i for i in d["items"]}
+    assert cards["City or town"]["name"] == "Newark" and cards["City or town"]["url"] == "/city/nj/newark"
+    assert cards["ZIP code"]["name"] == "07102" and cards["ZIP code"]["url"] == "/zip/07102"
+    assert cards["Congressional district"]["name"].startswith("New Jersey's 10th congressional district (NJ-10)")
+    assert cards["County"]["name"] == "Essex County"
+    assert "Voting precinct" in cards and "State house district" in cards
+
+
+def test_lookup_api_by_location_and_errors(client, monkeypatch):
+    r = client.post("/api/address", json={"lat": 40.735, "lon": -74.19})
+    assert r.status_code == 200 and r.json()["country"] == "US"
+    assert client.post("/api/address", json={"address": "x"}).status_code == 400
+    assert client.post("/api/address", content=b"not json").status_code == 400
+    assert client.post("/api/address", json={"lat": 51.5, "lon": -0.12}).status_code == 404   # London
+    monkeypatch.setenv("LOOKUP_PER_MINUTE", "1")
+    from election_atlas import lookup
+    lookup._limiter().hits.clear()
+    assert client.post("/api/address", json={"lat": 40.735, "lon": -74.19}).status_code == 200
+    assert client.post("/api/address", json={"lat": 40.735, "lon": -74.19}).status_code == 429
+
+
+def test_township_is_the_city_where_townships_govern(client):
+    """West Orange, NJ has no Census place: the lookup shows its township (and mayor) as the city, not 'unincorporated'."""
+    items = client.post("/api/address", json={"lat": 40.635, "lon": -74.115}).json()["items"]
+    by = {i["label"]: i for i in items}
+    assert by["City or town"]["name"] == "West Orange township"
+    assert "Town or township" not in by                      # not shown twice
+    assert not any("unincorporated" in i["name"] for i in items)
+    assert by["Mayor"]["name"].startswith("Test Township Mayor")
+    from election_atlas import server
+    mayors = [o for o in server.find_officials(lat=40.635, lon=-74.115)["officials"] if o["office"] == "Mayor"]
+    assert [o["name"] for o in mayors] == ["Test Township Mayor"]            # the MCP tool returns it too
+    assert [o["name"] for o in server.find_officials(id="us:county_subdivision:3401379800")["officials"]
+            if o["office"] == "Mayor"] == ["Test Township Mayor"]
+    # a point in a place keeps working, and a point outside any municipality still says so
+    newark = {i["label"]: i for i in client.post("/api/address", json={"lat": 40.735, "lon": -74.19}).json()["items"]}
+    assert newark["City or town"]["name"] == "Newark"
+
+
+def test_address_stays_out_of_urls():
+    from pathlib import Path
+    src = (Path(__file__).parents[1] / "src/election_atlas/lookup.py").read_text()
+    assert "method: 'POST'" in src and "?address=" not in src
+
+
+# ---------- guides ----------
+
+def test_guides_index_and_pages(client):
+    from election_atlas import guides
+    t = client.get("/guides").text
+    for g in guides.GUIDES:
+        assert f'href="/guides/{g.slug}"' in t
+    for g in guides.GUIDES:
+        r = client.get(f"/guides/{g.slug}")
+        assert r.status_code == 200, g.slug
+        types = {x["@type"] for x in _ld(r.text)}
+        assert {"HowTo", "FAQPage", "BreadcrumbList"} <= types, g.slug
+        assert html.escape(g.prompt) in r.text
+    assert client.get("/guides/nope").status_code == 404
+
+
+def test_zip_crosswalk_guide_has_a_live_example(client):
+    t = client.get("/guides/find-districts-by-address").text
+    assert "<h2>Live example</h2>" in t or "Things to know" in t       # example can't fail the page
+    sm = client.get("/sitemap-pages.xml").text
+    assert "https://atlas.test/guides/zip-to-county-crosswalk" in sm and "https://atlas.test/lookup" in sm
+    llms = client.get("/llms.txt").text
+    assert "## Guides" in llms and "/guides/zip-to-county-crosswalk" in llms
+    assert "How to convert ZIP code data to counties" in client.get("/llms-full.txt").text
+    home = client.get("/").text
+    assert 'href="/guides/zip-to-county-crosswalk"' in home and 'href="/guides"' in home
+
+
+def test_compare_page(client):
+    r = client.get("/compare")
+    assert r.status_code == 200
+    t = r.text
+    for name in ("U.S. Census Geocoder", "HUD-USPS ZIP crosswalk", "Cicero (Melissa)", "Geocodio", "zip-codes.com"):
+        assert html.escape(name) in t
+    assert "When to use something else" in t and "checked November 6, 2026" in t
+    assert {g["@type"] for g in _ld(t)} >= {"FAQPage", "BreadcrumbList"}
+    assert "https://atlas.test/compare" in client.get("/sitemap-pages.xml").text
+    assert "/compare" in client.get("/llms.txt").text
+
+
+
+def test_privacy_page(client, monkeypatch):
+    r = client.get("/privacy")
+    assert r.status_code == 200 and "Privacy policy" in r.text
+    assert "never written to disk" in r.text and "mailto:" not in r.text
+    monkeypatch.setenv("SUPPORT_EMAIL", "help@atlas.test")
+    assert 'href="mailto:help@atlas.test"' in client.get("/privacy").text
+    assert "https://atlas.test/privacy" in client.get("/sitemap-pages.xml").text
+    assert "/privacy" in client.get("/llms.txt").text and 'href="/privacy"' in client.get("/").text
+
+
+def test_every_tool_has_title_and_read_only_hint():
+    import asyncio
+    from election_atlas import server
+    tools = asyncio.run(server.mcp.list_tools())
+    assert len(tools) >= 12
+    for t in tools:
+        assert t.title, t.name
+        assert t.annotations and t.annotations.model_dump(by_alias=True)["readOnlyHint"] is True, t.name
+
+# ---------- officials ----------
+
+def test_find_officials_by_district_place_point_and_vacancy():
+    res = server.find_officials(id="us:congressional_district:3410")
+    assert [o["name"] for o in res["officials"]] == ["Test Rep Ten", "Senator One", "Senator Two"]
+    res = server.find_officials(id="us:place:3451000")
+    rep = next(o for o in res["officials"] if o["office"] == "U.S. Representative")
+    assert rep["share"] == 0.85 and res["vacant_districts"] == ["us:congressional_district:3408"]
+    res = server.find_officials(lat=40.742, lon=-74.19)
+    assert {o["name"] for o in res["officials"]} == {"Test Rep Ten", "Senator One", "Senator Two", "Senator Twenty-Nine",
+                                                    "Mayor Newark", "Council One", "Commissioner Three"}
+    assert [o["name"] for o in res["officials"]][:3] == ["Mayor Newark", "Council One", "Commissioner Three"]
+    assert {o["name"] for o in server.find_officials(lat=40.742, lon=-74.19, local=False)["officials"]} == {
+        "Test Rep Ten", "Senator One", "Senator Two", "Senator Twenty-Nine"}
+    assert [o["name"] for o in res["officials"]][3:6] == ["Test Rep Ten", "Senator One", "Senator Two"]
+    assert "error" in server.find_officials()
+    assert "error" in server.find_officials(id="us:nowhere:1")
+
+
+def test_officials_on_pages_and_lookup(client, monkeypatch):
+    t = client.get("/congressional-district/nj-10").text
+    assert "Who represents NJ-10" in t and 'href="https://rep10.example.gov"' in t and "202-555-0110" in t
+    z = client.get("/zip/07102").text
+    assert "Elected officials" in z and "Vacant" in z and "Senator One" in z and "Senator Twenty-Nine" in z
+    assert 'href="https://www.newarknj.gov"' in z and "code of ordinances" in z
+    assert "Members of Congress from New Jersey" in client.get("/state/nj").text
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "X", "lat": 40.735, "lon": -74.19})
+    d = client.post("/api/address", json={"address": "1 Broad St, Newark NJ"}).json()
+    labels = [i["label"] for i in d["items"]]
+    assert "U.S. Representative" in labels and labels.count("U.S. Senator") == 2
+    rep = next(i for i in d["items"] if i["label"] == "U.S. Representative")
+    assert rep["name"] == "Test Rep Ten (D)" and rep["external"] is True
+
+
+
+def test_state_legislators_and_links_in_tools_and_lookup(client, monkeypatch):
+    res = server.find_officials(lat=40.735, lon=-74.19)
+    assert "Senator Twenty-Nine" in {o["name"] for o in res["officials"]}
+    assert "us:state_house_district:34029" in res["no_member_on_record"]
+    assert server.find_officials(id="us:state:34", state_legislators=False)["officials"][0]["office"] in (
+        "U.S. Representative", "U.S. Senator")
+    assert server.get_geography("us:place:3451000")["links"][0]["url"] == "https://www.newarknj.gov"
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "X", "lat": 40.735, "lon": -74.18})
+    d = client.post("/api/address", json={"address": "1 Broad St, Newark NJ"}).json()
+    cards = {i["label"]: i for i in d["items"]}
+    assert cards["State Senator"]["name"].startswith("Senator Twenty-Nine")
+    assert cards["City website"]["url"] == "https://www.newarknj.gov"
+    assert cards["County website"]["url"] == "https://essexcountynj.org"
+    t = client.get("/city/nj/newark").text
+    assert "Local government" in t and 'href="https://www.newarknj.gov"' in t
+
+
+def test_legislator_district_names_match():
+    from election_atlas.ingest import officials
+    n = officials._norm
+    assert n("State House District Carroll 01") == n("Carroll 1")
+    assert n("10th Bristol District") == n("10th Bristol") != n("20th Middlesex District")
+    assert n("State Legislative Subdistrict 11A") == n("11A")
+    assert n("State Representative District 38") == n("38")
+    assert n("Addison-1 State House District") == n("Addison-1")
+
+
+
+def test_mayors_and_council_links():
+    res = server.find_officials(lat=40.735, lon=-74.18)
+    assert res["officials"][0]["name"] == "Mayor Newark"            # local first
+    res = server.find_officials(id="us:place:3451000")
+    assert "Mayor Newark" in {o["name"] for o in res["officials"]}
+    res = server.find_officials(id="us:zcta:07102")
+    m = next(o for o in res["officials"] if o["office"] == "Mayor")
+    assert m["share"] == 0.9                                       # 90% of the ZIP lives in Newark
+    assert "Mayor Newark" not in {o["name"] for o in server.find_officials(id="us:place:3451000", local=False)["officials"]}
+
+
+def test_mayor_and_council_on_city_page_and_lookup(client, monkeypatch):
+    t = client.get("/city/nj/newark").text
+    assert "Mayor Newark" in t and "Newark Municipal Council" in t and "citywide" in t
+    monkeypatch.setattr(demo, "geocode", lambda a: {"matched_address": "X", "lat": 40.735, "lon": -74.18})
+    d = client.post("/api/address", json={"address": "1 Broad St, Newark NJ"}).json()
+    cards = {i["label"]: i for i in d["items"]}
+    assert cards["Mayor"]["name"] == "Mayor Newark" and "Newark" in cards["Mayor"]["detail"]
+    assert cards["City council"]["url"] == "https://www.newarknj.gov/council"
+
+
+def test_canonical_host_redirects_pages_but_not_apis(monkeypatch):
+    monkeypatch.setenv("CANONICAL_HOST", "boundarymcp.com")
+    app = lambda: server.CanonicalHost(server.OpenAccess(
+        server.mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")))
+    with TestClient(app(), base_url="https://old-host.example") as c:
+        r = c.get("/zip/07102?x=1", follow_redirects=False)
+        assert r.status_code == 301 and r.headers["location"] == "https://boundarymcp.com/zip/07102?x=1"
+        assert c.get("/healthz", follow_redirects=False).status_code == 200
+        r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                   headers={"accept": "application/json, text/event-stream"})
+        assert r.status_code == 200                                       # agents keep working on the old host
+    with TestClient(app(), base_url="https://boundarymcp.com") as c:
+        assert c.get("/zip/07102", follow_redirects=False).status_code == 200
+    monkeypatch.delenv("CANONICAL_HOST")
+    with TestClient(app(), base_url="https://old-host.example") as c:
+        assert c.get("/zip/07102", follow_redirects=False).status_code == 200   # off unless set
+
+
+def test_home_page_has_the_address_lookup(client):
+    t = client.get("/").text
+    assert "<h2>Look up any address</h2>" in t and '<form id=f class=lookup' in t
+    assert "fetch('/api/address'" in t and 'data-addr="233 S Wacker Dr, Chicago, IL 60606"' in t
+    assert "?address=" not in t                                        # the address never goes in a URL
+    l = client.get("/lookup").text
+    assert '<form id=f class=lookup' in l and "the mayor" in l and "are coming" not in l
+
+
+# ---------- search and address lookup (MCP) ----------
+
+def test_search_puts_the_obvious_match_first_and_stays_small():
+    ids = lambda q, **kw: [r["id"] for r in server.search_geographies(q, **kw)["results"]]
+    assert ids("Newark")[0] == "us:place:3451000"                       # the city, before 'Newark ward A'
+    assert ids("Newark, NJ")[0] == "us:place:3451000"
+    assert ids("newark new jersey")[0] == "us:place:3451000"
+    assert ids("Essex")[0] == "us:county:34013" and ids("essex county nj")[0] == "us:county:34013"
+    assert ids("07102") == ["us:zcta:07102"]
+    assert ids("West Orange")[0] == "us:county_subdivision:3401379800"
+    precincts = ids("Newark ward")
+    assert precincts and all(i.startswith("us:precinct:") for i in precincts)
+    r = server.search_geographies("Newark")["results"][0]
+    assert set(r) <= {"id", "level", "name", "full_name", "region", "population"}     # compact rows
+    assert server.search_geographies("Newark", limit=1).get("more") is True
+
+
+def test_search_understands_congressional_district_names():
+    one = lambda q, **kw: [r["id"] for r in server.search_geographies(q, **kw)["results"]]
+    for q in ("NJ-10", "nj 10", "NJ10", "New Jersey's 10th congressional district",
+              "congressional district 10, New Jersey", "10th Congressional District of NJ"):
+        assert one(q) == ["us:congressional_district:3410"], q
+    assert one("NJ-08") == ["us:congressional_district:3408"]
+    assert one("NJ-10", level="county") == []                             # a level filter still wins
+    assert "us:congressional_district:3410" in one("nj 10th district")    # no 'congressional': plain search finds it
+
+
+def test_search_hints_when_nothing_matches():
+    r = server.search_geographies("1 Broad St, Newark NJ")
+    assert r["results"] == [] and "lookup_address" in r["hint"] and "street address" in r["hint"]
+    r = server.search_geographies("zzzzqq")
+    assert r["results"] == [] and "No name matched" in r["hint"]
+    assert "hint" in server.search_geographies("  ")
+
+
+def test_lookup_address_geocodes_then_locates(monkeypatch):
+    seen = []
+    def fake(address):
+        seen.append(address)
+        return {"matched_address": "1 BROAD ST, NEWARK, NJ, 07102", "lat": 40.735, "lon": -74.19}
+    monkeypatch.setattr(demo, "geocode", fake)
+    r = server.lookup_address("  1 Broad St,   Newark NJ ")
+    assert seen == ["1 Broad St, Newark NJ"]
+    assert r["matched_address"].startswith("1 BROAD ST") and (r["lat"], r["lon"]) == (40.735, -74.19)
+    got = {x["level"]: x["id"] for x in r["results"]}
+    assert got["place"] == "us:place:3451000" and got["congressional_district"] == "us:congressional_district:3410"
+    assert got == {x["level"]: x["id"] for x in server.locate_point(40.735, -74.19)["results"]}
+    assert "officials" not in r
+    r = server.lookup_address("1 Broad St, Newark NJ", levels=["county"], include_officials=True)
+    assert [x["level"] for x in r["results"]] == ["county"]
+    assert "Test Rep Ten" in [o["name"] for o in r["officials"]]
+
+
+def test_lookup_address_errors_are_actionable(monkeypatch):
+    def none(address):
+        raise demo.DemoError("no match", 404)
+    monkeypatch.setattr(demo, "geocode", none)
+    r = server.lookup_address("999 Nowhere Rd, Newark NJ")
+    assert r["matched"] is False and "us:zcta:" in r["error"]
+    def down(address):
+        raise demo.DemoError("down", 502)
+    monkeypatch.setattr(demo, "geocode", down)
+    r = server.lookup_address("1 Broad St, Newark NJ")
+    assert r["retry"] is True and "locate_point" in r["error"]
+    assert "error" in server.lookup_address("x")
+
+
+def test_lookup_address_is_listed_as_reaching_outside():
+    import asyncio
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    a = tools["lookup_address"].annotations.model_dump(by_alias=True)
+    assert a["readOnlyHint"] is True and a["openWorldHint"] is True
+    assert "lookup_address" in tools["locate_point"].description and "lookup_address" in tools["find_officials"].description
+
+
+# ---------- analytics ----------
+
+@pytest.fixture
+def tracked(tmp_path, monkeypatch):
+    from election_atlas import analytics
+    monkeypatch.setenv("ANALYTICS_DB", str(tmp_path / "analytics.db"))
+    analytics.COLLECTOR.counts.clear()
+    analytics.COLLECTOR.uniques.clear()
+    analytics.COLLECTOR.landed.clear()   # the same test visitor 'landed' in an earlier test
+    app = analytics.Analytics(server.OpenAccess(
+        server.mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")))
+    with TestClient(app, base_url="https://boundarymcp.com", client=("198.51.100.20", 1234)) as c:
+        yield c, analytics
+
+
+BROWSER = {"user-agent": "Mozilla/5.0", "accept-language": "en-US,en;q=0.9", "sec-fetch-mode": "navigate",
+           "sec-fetch-dest": "document"}
+
+
+def test_analytics_counts_pages_referrers_bots_and_mcp(tracked):
+    c, analytics = tracked
+    c.get("/zip/07102", headers={**BROWSER, "referer": "https://chatgpt.com/"})
+    c.get("/city/nj/newark?utm_source=perplexity.ai", headers=BROWSER)
+    c.get("/", headers={**BROWSER, "referer": "https://www.google.com/search?q=x"})
+    c.get("/guides", headers={**BROWSER, "referer": "https://example.org/post/123?secret=1"})
+    c.get("/zip/07102", headers={"user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"})
+    c.get("/zip/99999", headers={"user-agent": "Mozilla/5.0 (compatible; ClaudeBot/1.0)"})
+    c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "2.0"}}},
+        headers={"accept": "application/json, text/event-stream", "user-agent": "claude-code/2.0"})
+    c.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "locate_point", "arguments": {"lat": 40.735, "lon": -74.19}}},
+        headers={"accept": "application/json, text/event-stream", "user-agent": "claude-code/2.0"})
+    s = analytics.summary()
+    assert s["pages"] == {"zip": 1, "city": 1, "home": 1, "guides": 1}
+    assert s["ai_referrals"] == {"ChatGPT": 1, "Perplexity": 1}
+    assert s["referrers"]["Google"] == 1 and s["referrer_hosts"] == {"example.org": 1}
+    assert s["bots"] == {"GPTBot": 1, "ClaudeBot": 1}
+    assert s["bot_pages"] == {"GPTBot → zip": 1, "ClaudeBot → zip:404": 1}
+    assert s["tools"] == {"locate_point": 1} and s["tool_clients"] == {"claude-code": 1}
+    assert s["mcp_clients"] == {"claude-code": 1}
+    assert s["daily"][-1]["uniques_site"] == 1 and s["daily"][-1]["uniques_mcp"] == 1
+
+
+def test_analytics_separates_suspected_automation_from_people(tracked):
+    c, analytics = tracked
+    ua = {"user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130"}   # a browser UA, nothing else
+    c.get("/zip/07102", headers=ua)                                                  # no Accept-Language
+    c.get("/zip/07102", headers={**ua, "accept-language": "en-US"})                  # no Sec-Fetch-*
+    c.get("/zip/07102", headers={**BROWSER, "sec-fetch-mode": "cors"})               # not a navigation
+    c.head("/zip/07102", headers=BROWSER)                                            # browsers don't HEAD pages
+    c.get("/city/nj/newark", headers={**BROWSER, "referer": "https://boundarymcp.com/zip/07102"})   # never landed
+    s = analytics.summary()
+    assert s.get("pages", {}) == {} and s["daily"][-1].get("uniques_site", 0) == 0
+    assert s["suspect_reasons"] == {"no-language": 1, "no-fetch-metadata": 1, "not-navigation": 1, "not-get": 1,
+                                    "internal-no-landing": 1}
+    # a person lands from Google, then follows our links: counted, and the internal clicks count too
+    c.get("/", headers={**BROWSER, "referer": "https://www.google.com/"})
+    c.get("/zip/07102", headers={**BROWSER, "referer": "https://boundarymcp.com/"})
+    s = analytics.summary()
+    assert s["pages"] == {"home": 1, "zip": 1} and s["daily"][-1]["uniques_site"] == 1
+    assert s["suspect_pages"] == {"zip": 4, "city": 1} and s["daily"][-1]["suspect"] == 5
+    assert s["suspects_split_since"] == s["daily"][-1]["day"]
+
+
+def test_analytics_stores_nothing_personal(tracked):
+    c, analytics = tracked
+    c.get("/zip/07102?address=1%20Main%20St", headers={**BROWSER, "referer": "https://example.org/a?b=c"})
+    c.post("/api/address", json={"address": "233 S Wacker Dr, Chicago, IL"})
+    analytics.COLLECTOR.flush()
+    raw = analytics.db_path().read_bytes() + b"".join(
+        p.read_bytes() for p in analytics.db_path().parent.glob("analytics.db*") if p.is_file())
+    for secret in (b"198.51.100.20", b"Wacker", b"1 Main", b"address=", b"b=c", b"/a?"):
+        assert secret not in raw, secret
+
+
+def test_stats_page_needs_the_key(tracked, monkeypatch):
+    import base64
+    c, analytics = tracked
+    assert c.get("/stats").status_code == 404                           # off without STATS_KEY
+    monkeypatch.setenv("STATS_KEY", "s3cret")
+    r = c.get("/stats")
+    assert r.status_code == 401 and "Basic" in r.headers["www-authenticate"]
+    bad = base64.b64encode(b"stats:nope").decode()
+    assert c.get("/stats", headers={"authorization": f"Basic {bad}"}).status_code == 401
+    good = base64.b64encode(b"stats:s3cret").decode()
+    r = c.get("/stats", headers={"authorization": f"Basic {good}"})
+    assert r.status_code == 200 and "Boundary Atlas stats" in r.text and "noindex" in r.text
+    assert c.get("/stats.json", headers={"authorization": f"Basic {good}"}).json()["days"] == 30
+
+
+def test_rate_limited_mcp_is_counted(tracked, monkeypatch):
+    c, analytics = tracked
+    monkeypatch.setenv("MCP_PER_MINUTE", "1")
+    h = {"accept": "application/json, text/event-stream"}
+    c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)
+    assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h).status_code == 429
+    assert analytics.summary()["rate_limited"] == {"mcp": 1}
+
+
+# ---------- city council and county board districts ----------
+
+def test_locate_point_finds_the_council_ward_and_county_district():
+    res = server.locate_point(40.742, -74.19)
+    by = {r["level"]: r for r in res["results"]}
+    assert by["council_district"]["id"] == "us:council_district:3451000-1" and by["council_district"]["name"] == "Ward 1"
+    assert by["county_district"]["id"] == "us:county_district:34013-3"
+    assert "approximate" not in by["council_district"]
+    assert server.locate_point(40.728, -74.19, levels=["council_district"])["results"][0]["name"] == "Ward 2"
+
+
+def test_local_districts_are_never_snapped_and_say_when_not_on_file():
+    """West Orange has no ward map on file: a point there gets no council district (the nearest one is not offered)
+    and `not_on_file` says so; the county board district still applies."""
+    res = server.locate_point(40.635, -74.115)
+    levels = {r["level"] for r in res["results"]}
+    assert "council_district" not in levels and "county_district" in levels
+    assert res["not_on_file"] == ["council_district"]
+    assert "council_district" not in res["not_found"] and "council_district" not in res["no_data"]
+    # Just outside Newark's limits (east of -74.165) but inside the county: not snapped to a ward ~50 m away.
+    res = server.locate_point(40.74, -74.1645)
+    assert "council_district" not in {r["level"] for r in res["results"]}
+
+
+def test_find_officials_lists_a_citys_council_and_a_countys_board():
+    res = server.find_officials(id="us:place:3451000")
+    names = [o["name"] for o in res["officials"]]
+    assert names[:2] == ["Mayor Newark", "Council One"]
+    res = server.find_officials(id="us:council_district:3451000-1")
+    assert [o["name"] for o in res["officials"]] == ["Mayor Newark", "Council One"]     # the member, and the city's mayor
+    res = server.find_officials(id="us:county:34013")
+    assert "Commissioner Three" in [o["name"] for o in res["officials"]]
+    res = server.find_officials(id="us:zcta:07102")
+    council = next(o for o in res["officials"] if o["name"] == "Council One")
+    assert council["share"] == 0.5 and council["office"] == "Council Member"
+    assert "Seats change after each election" in council["note"]
+
+
+def test_a_township_can_hold_council_districts(tmp_path, monkeypatch):
+    """A town or township with no Census place of its own is the parent of its wards: a point in a ward gets it,
+    and a point elsewhere in the township is `not_found` (the map is on file), not `not_on_file`."""
+    import os
+    import sqlite3
+    from shapely.geometry import box
+    from election_atlas import boundaries, db as adb
+    path = tmp_path / "atlas.db"
+    src, dst = sqlite3.connect(os.environ["ATLAS_DB"]), sqlite3.connect(path)
+    src.backup(dst)
+    src.close(), dst.close()
+    conn = adb.connect(path)
+    gid = "us:council_district:3401379800-1"
+    conn.execute("INSERT INTO geographies (id, country, level, code, name, full_name, parent_id, region, population, "
+                 "vintage, source_id, updated_at) SELECT ?, 'US', 'council_district', '3401379800-1', 'Ward 1', "
+                 "'West Orange Ward 1', id, region, 9000, vintage, source_id, updated_at FROM geographies "
+                 "WHERE id = 'us:county_subdivision:3401379800'", (gid,))
+    src_id = conn.execute("SELECT source_id FROM geographies WHERE id = ?", (gid,)).fetchone()[0]
+    boundaries.store(conn, [(gid, box(-74.13, 40.62, -74.115, 40.65))], src_id)   # the township's western half
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(server, "_conn", adb.connect(path, readonly=True))
+    res = server.locate_point(40.635, -74.12)
+    assert {r["level"]: r["id"] for r in res["results"]}["council_district"] == gid
+    assert "not_on_file" not in res
+    res = server.locate_point(40.635, -74.105)   # the eastern half: in the township, in no ward
+    assert "council_district" not in {r["level"] for r in res["results"]}
+    assert "council_district" in res["not_found"] and "not_on_file" not in res
+
+
+def test_council_districts_hang_off_their_city():
+    kids = server.list_children("us:place:3451000", level="council_district")
+    assert [r["name"] for r in kids["results"]] == ["Ward 1", "Ward 2"]
+    rel = server.related_geographies("us:zcta:07102", level="council_district")
+    assert [(r["name"], r["weight"]) for r in rel["results"]] == [("Ward 1", 0.5), ("Ward 2", 0.4)]
+    inside = server.related_geographies("us:council_district:3451000-1")
+    assert [r["id"] for r in inside["results"]] == ["us:zcta:07102"]
+    fc = server.get_boundaries("us:place:3451000", children_level="council_district")
+    assert fc["returned"] == 2
+
+
+def test_district_codes_and_names_are_normalised():
+    from election_atlas.ingest import local_districts as ld
+    assert [ld.district_code(v) for v in ("District 3", "Ward 03", 3.0, "3.0", "CD 12", "4A", "Braddock", " 07 ")] == \
+        ["3", "3", "3", "3", "12", "4a", "braddock", "7"]
+    assert [ld.district_code(v) for v in ("1st Supervisorial District", "Ward C", "Council District 12", "Indianapolis 010",
+                                          "Southwest District", "Commission District 2", "A")] == \
+        ["1", "c", "12", "10", "southwest", "2", "a"]
+    assert ld.district_name("03", "Ward") == "Ward 3" and ld.district_name("District 7", "District") == "District 7"
+    assert ld.district_name("BRADDOCK", "District") == "Braddock District"
+    assert ld.district_name("Delaware District", "District") == "Delaware District"
+    assert ld.district_name("1ST SUPERVISORIAL DISTRICT", "Supervisorial District") == "Supervisorial District 1"
+    assert ld.district_name("C", "District") == "District C" and ld.district_name("Ward A", "Ward") == "Ward A"
+    assert ld.district_name("NE", "District") == "NE District" and ld.district_name("Palo Verde", "District") == "Palo Verde District"
+    # I, II, III... are numbers where a government uses them that way; Houston's District I is a letter.
+    assert ld.is_roman(["I", "II", "III", "IV"]) and not ld.is_roman(["A", "B", "I"]) and not ld.is_roman(["I"])
+    assert ld.district_code("III", roman=True) == "3" and ld.district_name("iii", "Ward", roman=True) == "Ward III"
+    assert ld.district_code("I") == "i" and ld.district_name("I", "District") == "District I"
+    assert ld._join_body("City Council", "Council District 33") == "City Council District 33"
+    assert ld._join_body("Board of Supervisors", "District 9") == "Board of Supervisors District 9"
+    assert ld.clean_member("Council Member  Jane Q. Public ") == "Jane Q. Public"
+    assert ld.clean_member("VACANT") is None and ld.clean_member("ALD. JOHN DOE") == "John Doe"
+
+
+def test_local_district_loader_end_to_end(tmp_path, monkeypatch):
+    """One registry entry -> district rows, shapes, members, ZIP links; a shared many-city layer is split by city
+    and skips a city that has its own entry. Blocks and the layer are faked; the fixture atlas is copied."""
+    import os
+    import sqlite3
+    import numpy as np
+    from election_atlas import db as adb
+    from election_atlas.ingest import geom, local_districts as ld
+    path = tmp_path / "atlas.db"
+    src, dst = sqlite3.connect(os.environ["ATLAS_DB"]), sqlite3.connect(path)
+    src.backup(dst)
+    src.close(), dst.close()
+    conn = adb.connect(path)
+    conn.execute("DELETE FROM geo_links WHERE to_id LIKE 'us:council_district:%'")
+    conn.execute("DELETE FROM geographies WHERE level = 'council_district'")
+    conn.execute("INSERT INTO geographies (id, country, level, code, name, full_name, parent_id, region, population, "
+                 "source_id, updated_at, extra) VALUES ('us:place:3474000', 'US', 'place', '3474000', 'Trenton', "
+                 "'Trenton city, New Jersey', 'us:state:34', 'NJ', 90000, 'test-source', '2026-01-01', "
+                 "'{\"incorporated\": true}')")
+    conn.commit()
+
+    class FakeBlocks:   # four blocks of 100 people: two in each Newark ward, all in ZIP 07102
+        ids = ["b1", "b2", "b3", "b4"]
+        pop = np.array([100, 100, 100, 100])
+        lat = np.array([40.745, 40.74, 40.73, 40.725])
+        lon = np.array([-74.19, -74.18, -74.19, -74.18])
+        zctas = {b: [("07102", 1.0)] for b in ids}
+        precinct = {"b1": "us:precinct:34013A", "b2": "us:precinct:34013B", "b3": "us:precinct:34013A", "b4": "us:precinct:GONE"}
+        precinct_pop = {"us:precinct:34013A": 200, "us:precinct:34013B": 100, "us:precinct:GONE": 100}
+    monkeypatch.setattr(ld.Blocks, "of", classmethod(lambda cls, fips: FakeBlocks))
+    wards = geom.Layer(
+        [{"WARD": "Ward 01", "REP": "Ald. JANE ROE", "CITY": "NEWARK"}, {"WARD": "2", "REP": "Vacant", "CITY": "NEWARK"},
+         {"WARD": "2", "REP": "", "CITY": "NEWARK"},                       # ward 2 in two pieces
+         {"WARD": "1", "REP": "Pat Poe", "CITY": "TRENTON CITY"}, {"WARD": "9", "REP": "X", "CITY": "NOWHERE"}],
+        np.array([shapely.box(-74.20, 40.735, -74.165, 40.75), shapely.box(-74.20, 40.72, -74.18, 40.735),
+                  shapely.box(-74.18, 40.72, -74.165, 40.735), shapely.box(-74.80, 40.20, -74.70, 40.25),
+                  shapely.box(-75.0, 40.0, -74.9, 40.1)], dtype=object))
+    monkeypatch.setattr(ld, "_load", lambda s: wards if s.get("multi") else geom.Layer(wards.attrs[:3], wards.geoms[:3]))
+    entry = {"jurisdiction": "Newark", "state": "NJ", "kind": "council_district", "available": True, "seats": 2,
+             "format": "arcgis_rest_layer", "download_url": "https://example.test/FeatureServer/0", "district_field": "WARD",
+             "member_field": "REP", "members_source": "layer", "district_label": "Ward", "body": "Municipal Council",
+             "member_title": "Council Member", "council_url": "https://example.test/council", "publisher": "City of Newark",
+             "parent_id": "us:place:3451000"}
+    r = ld.ingest_one(conn, entry, {"07102": 400}, "2026-11-20")
+    assert r["districts"] == 2 and r["stored"] == 2 and r["members"] == 1 and r["without_member"] == ["2"]
+    rows = {x["id"]: dict(x) for x in conn.execute("SELECT * FROM geographies WHERE level = 'council_district'")}
+    assert set(rows) == {"us:council_district:3451000-1", "us:council_district:3451000-2"}
+    one = rows["us:council_district:3451000-1"]
+    assert one["name"] == "Ward 1" and one["full_name"] == "Newark Municipal Council Ward 1, New Jersey"
+    assert one["population"] == 200 and one["parent_id"] == "us:place:3451000"
+    assert json.loads(one["extra"])["website"] == "https://example.test/council"
+    off = conn.execute("SELECT name, office, note, source_id FROM officials WHERE geo_id = ?", (one["id"],)).fetchall()
+    assert [(o["name"], o["office"]) for o in off] == [("Jane Roe", "Council Member")]
+    assert "district map layer, read 2026-11-20" in off[0]["note"] and off[0]["source_id"] == "us-council-nj-newark"
+    links = {x["to_id"]: x["weight"] for x in conn.execute(
+        "SELECT to_id, weight FROM geo_links WHERE from_id = 'us:zcta:07102' AND to_id LIKE 'us:council_district:%'")}
+    assert links == {"us:council_district:3451000-1": 0.5, "us:council_district:3451000-2": 0.5}
+    # Precinct A is split between the wards, B is wholly in Ward 1; a precinct the atlas no longer has gets no link.
+    plinks = {(x["from_id"][-1], x["to_id"][-1]): (x["relation"], x["weight"]) for x in conn.execute(
+        "SELECT from_id, to_id, relation, weight FROM geo_links WHERE from_id LIKE 'us:precinct:%' "
+        "AND to_id LIKE 'us:council_district:%'")}
+    assert plinks == {("A", "1"): ("overlaps", 0.5), ("A", "2"): ("overlaps", 0.5), ("B", "1"): ("within", 1.0)}
+    assert r["precinct_links"] == 3
+    assert conn.execute("SELECT COUNT(*) FROM boundaries WHERE id LIKE 'us:council_district:3451000-%'").fetchone()[0] == 2
+
+    # The shared layer: Newark has its own entry (skipped), Trenton is matched by name minus "City", Nowhere isn't a city.
+    multi = {**entry, "jurisdiction": "NJ wards", "multi": True, "jurisdiction_field": "CITY"}
+    multi.pop("parent_id")
+    # A city with a single "ward" in the layer is an at-large body: left out unless the entry says otherwise.
+    assert ld.expand_multi(conn, multi, {"us:place:3451000"})[0] == []
+    multi["min_districts"] = 1
+    parts, missed = ld.expand_multi(conn, multi, {"us:place:3451000"})
+    assert [(e["jurisdiction"], e["parent_id"], len(lyr)) for e, lyr in parts] == [("Trenton", "us:place:3474000", 1)]
+    assert missed == ["NOWHERE"]
+    assert ld.usable(multi) and not ld.usable({**entry, "hold": "doubtful"}) and not ld.usable({**entry, "at_large_only": True})
+    # A statewide file of county commissioner districts: counties matched by FIPS, else by name without "County".
+    monkeypatch.setattr(ld, "_load", lambda s: geom.Layer(
+        [{"CO": "ESSEX", "FIPS": "", "D": "1"}, {"CO": "elsewhere", "FIPS": "013", "D": "2"}, {"CO": "ATLANTIS", "FIPS": "999", "D": "1"}],
+        np.array([wards.geoms[0], wards.geoms[1], wards.geoms[4]], dtype=object)))
+    statewide = {**multi, "kind": "county_district", "jurisdiction_field": "CO", "county_fips_field": "FIPS", "district_field": "D"}
+    parts, missed = ld.expand_multi(conn, statewide, set())
+    assert sorted((e["jurisdiction"], e["parent_id"]) for e, _ in parts) == [("Essex", "us:county:34013"), ("Essex", "us:county:34013")]
+    assert missed == ["ATLANTIS"]
+    # At-large seats drawn as city-wide polygons on top of the wards: refused, with the reason.
+    monkeypatch.setattr(ld, "_load", lambda s: geom.Layer(
+        [{"WARD": "1"}, {"WARD": "2"}, {"WARD": "3"}],
+        np.array([wards.geoms[0], shapely.box(-74.20, 40.72, -74.165, 40.735), shapely.box(-74.20, 40.72, -74.165, 40.75)], dtype=object)))
+    with pytest.raises(RuntimeError, match="districts overlap"):
+        ld.ingest_one(conn, entry, {"07102": 400}, "2026-11-20")
+    conn.close()
+
+
+def test_local_district_patch_round_trip(tmp_path):
+    """export() takes the local layer out of one atlas; apply() replaces another atlas's local layer with it, and a
+    patch that doesn't fit changes nothing."""
+    import os
+    import sqlite3
+    from election_atlas import db as adb
+    from election_atlas.ingest import patch
+    full, bare = tmp_path / "full" / "atlas.db", tmp_path / "bare" / "atlas.db"
+    for path in (full, bare):
+        path.parent.mkdir()
+        src, dst = sqlite3.connect(os.environ["ATLAS_DB"]), sqlite3.connect(path)
+        src.backup(dst)
+        src.close(), dst.close()
+    a = adb.connect(full)   # give the local rows patch-shaped sources, as the ingester does
+    a.execute("INSERT INTO sources (id, name, publisher, url, license, vintage, refresh_interval_days) "
+              "VALUES ('us-council-nj-newark', 'Newark wards', 'City of Newark', 'https://example.test', 'none stated', '2022', 180)")
+    a.execute("UPDATE geographies SET source_id = 'us-council-nj-newark' WHERE level = 'council_district'")
+    a.execute("UPDATE officials SET source_id = 'us-council-nj-newark' WHERE geo_id LIKE 'us:council_district:%'")
+    a.commit()
+    counts = patch.export(a, tmp_path / "bare" / patch.NAME)
+    a.close()
+    assert counts["geographies"] == 3 and counts["boundaries"] == 3 and counts["officials"] == 2 and counts["geo_links"] == 3
+
+    b = adb.connect(bare)   # the hosted atlas: an older local layer, with a district the new one no longer has
+    b.execute("INSERT INTO geographies (id, country, level, code, name, parent_id, region, source_id, updated_at) "
+              "VALUES ('us:council_district:3451000-9', 'US', 'council_district', '3451000-9', 'Ward 9', 'us:place:3451000', "
+              "'NJ', 'test-source', '2026-01-01')")
+    b.execute("UPDATE officials SET name = 'Old Member' WHERE geo_id = 'us:council_district:3451000-1'")
+    b.commit()
+    b.close()
+    assert patch.apply_pending(bare) == counts
+    assert not (tmp_path / "bare" / patch.NAME).exists() and (tmp_path / "bare" / "atlas.patch.applied.db").exists()
+    b = adb.connect(bare)
+    assert [r[0] for r in b.execute("SELECT name FROM geographies WHERE level = 'council_district' ORDER BY code")] == ["Ward 1", "Ward 2"]
+    assert b.execute("SELECT name, source_id FROM officials WHERE geo_id = 'us:council_district:3451000-1'").fetchone()[:] == (
+        "Council One", "us-council-nj-newark")
+    assert b.execute("SELECT COUNT(*) FROM geo_links WHERE to_id LIKE 'us:council_district:%'").fetchone()[0] == 2
+    assert b.execute("SELECT COUNT(*) FROM boundaries WHERE id LIKE 'us:county_district:%'").fetchone()[0] == 1
+    assert b.execute("SELECT COUNT(*) FROM geographies_fts WHERE geographies_fts MATCH 'ward'").fetchone()[0] >= 2
+    assert b.execute("SELECT COUNT(*) FROM geographies WHERE level = 'precinct'").fetchone()[0] == 2    # the rest untouched
+    b.close()
+    assert patch.apply_pending(bare) is None                         # nothing pending now
+
+    # A patch for cities this atlas doesn't have: refused whole, set aside, atlas unchanged.
+    bad = sqlite3.connect(tmp_path / "bare" / patch.NAME)
+    src = sqlite3.connect(tmp_path / "bare" / "atlas.patch.applied.db")
+    src.backup(bad)
+    src.close()
+    bad.execute("UPDATE geographies SET parent_id = 'us:place:9999999' WHERE id = 'us:council_district:3451000-2'")
+    bad.commit(), bad.close()
+    assert patch.apply_pending(bare) is None and (tmp_path / "bare" / "atlas.patch.failed.db").exists()
+    b = adb.connect(bare)
+    assert b.execute("SELECT COUNT(*) FROM geographies WHERE level = 'council_district'").fetchone()[0] == 2
+    b.close()
+
+
+def test_local_districts_coverage_page(client):
+    t = client.get("/local-districts").text
+    assert "council districts and wards for 1 city or town and county board districts for 1 county" in t
+    assert '<a href="/city/nj/newark">Newark</a>: 2 Municipal Council districts, 1 of 2 members named' in t
+    assert "Essex County: 1 Board of County Commissioners districts, members named" in t
+    assert "/local-districts" in client.get("/sitemap-pages.xml").text and "/local-districts" in client.get("/llms.txt").text
+    assert 'href="/local-districts"' in client.get("/").text
+
+
+def test_local_layer_splits_a_combined_name_column(monkeypatch):
+    """A county layer that names rows 'Lenexa Ward 3' is split into a city and a district on load."""
+    import numpy as np
+    from election_atlas.ingest import geom, local_districts as ld
+    rows = [{"NAME": "Lenexa Ward 3"}, {"NAME": "Prairie Village Ward 12"}, {"NAME": "Unincorporated"}]
+    monkeypatch.setattr(geom, "load", lambda s: geom.Layer([dict(r) for r in rows],
+                                                           np.array([shapely.box(0, 0, 1, 1)] * 3, dtype=object)))
+    layer = ld._load({"format": "arcgis_rest_layer",
+                      "derive": {"field": "NAME", "pattern": r"^(?P<jurisdiction>.+?) Ward (?P<district>\d+)$"}})
+    assert [(a["_jurisdiction"], a["_district"]) for a in layer.attrs] == [
+        ("Lenexa", "3"), ("Prairie Village", "12"), (None, None)]
+    # A pattern with only a district part (Indiana's 'Co Council Dist 4') leaves the jurisdiction to another column.
+    layer = ld._load({"format": "arcgis_rest_layer", "derive": {"field": "NAME", "pattern": r"(?P<district>\d+)\s*$"}})
+    assert [a["_district"] for a in layer.attrs] == ["3", "12", None]
+
+
+def test_local_district_full_names_do_not_double_the_county():
+    from election_atlas.ingest import local_districts as ld
+    assert ld._full_name("Richland County", "County Council", "District 4") == "Richland County Council District 4"
+    assert ld._full_name("King County", "Metropolitan King County Council", "District 1") == "Metropolitan King County Council District 1"
+    assert ld._full_name("Oklahoma City", "City Council", "Ward 2") == "Oklahoma City City Council Ward 2"
+    assert ld._full_name("Los Angeles County", "Board of Supervisors", "District 4") == "Los Angeles County Board of Supervisors District 4"
+
+
+def test_local_district_codes_read_number_words():
+    from election_atlas.ingest import local_districts as ld
+    assert ld.district_code("DISTRICT FOUR") == "4" and ld.district_name("DISTRICT FOUR", "District") == "District 4"
+    assert ld.district_code("First Ward") == "1" and ld.district_name("Seventh Ward", "Ward") == "Ward 7"
+    assert ld.district_code("Stone") == "stone" and ld.district_name("Jack Jouett", "District") == "Jack Jouett District"

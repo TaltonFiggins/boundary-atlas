@@ -1,0 +1,3 @@
+# Append to ~/.codex/config.toml. Boundary Atlas is free to use; no key needed.
+[mcp_servers.boundary-atlas]
+url = "https://boundarymcp.com/mcp"

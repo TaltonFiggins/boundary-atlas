@@ -1,0 +1,27 @@
+[project]
+name = "election-atlas"
+version = "0.1.0"
+description = "Boundary Atlas: US and Canadian boundaries over MCP (cities, ZIP codes, counties, districts, precincts, ridings)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]>=1.20",
+    "pyogrio>=0.13.0",
+    "pyproj>=3.8.0",
+    "shapely>=2.2.0",
+    "truststore>=0.10.5",
+]
+
+[project.scripts]
+boundary-atlas = "election_atlas.server:main"
+election-atlas = "election_atlas.server:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+]

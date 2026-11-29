@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "boundary-atlas": {
+      "type": "http",
+      "url": "${ELECTION_ATLAS_URL:-https://boundarymcp.com/mcp}"
+    }
+  }
+}

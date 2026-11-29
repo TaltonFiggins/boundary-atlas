@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.TaltonFiggins/boundary-atlas",
+  "title": "Boundary Atlas",
+  "description": "US/Canada boundaries: cities, ZIPs, counties, districts, precincts. Lookups, crosswalks, GeoJSON.",
+  "repository": {
+    "url": "https://github.com/TaltonFiggins/boundary-atlas",
+    "source": "github"
+  },
+  "version": "0.2.1",
+  "websiteUrl": "https://boundarymcp.com/",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://boundarymcp.com/mcp"
+    }
+  ]
+}

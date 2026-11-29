@@ -1,0 +1,16 @@
+{
+  "name": "boundary-atlas",
+  "owner": {
+    "name": "Talton Figgins"
+  },
+  "metadata": {
+    "description": "Boundary Atlas: US and Canadian boundaries over MCP."
+  },
+  "plugins": [
+    {
+      "name": "boundary-atlas",
+      "source": "./plugins/election-atlas",
+      "description": "US and Canadian boundaries over MCP: cities, ZIP codes, counties, congressional and state legislative districts, voting precincts, ridings and polling divisions. Point lookups, population-weighted crosswalks and GeoJSON."
+    }
+  ]
+}
