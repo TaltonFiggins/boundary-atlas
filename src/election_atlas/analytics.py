@@ -14,7 +14,7 @@ bot       crawler name (GPTBot...)    page group
 mcp       JSON-RPC method             -
 tool      tool name                   client
 client    MCP client                  -
-api       lookup / demo / download    -
+api       lookup / demo / download / enquiry  -
 limited   what was rate-limited       -
 uniques   site | mcp                  -          (approximate unique visitors / agents)
 
@@ -72,12 +72,13 @@ def page_group(path: str) -> str | None:
         return None
     for prefix, name in (("/zip/", "zip"), ("/city/", "city"), ("/state/", "state"), ("/congressional-district/", "district"),
                          ("/guides/", "guide"), ("/sitemap", "sitemap"), ("/v1/boundaries", "download"),
-                         ("/demo/api/", "api_demo"), ("/api/address", "api_lookup")):
+                         ("/demo/api/", "api_demo"), ("/api/address", "api_lookup"), ("/api/enquiry", "api_enquiry")):
         if path.startswith(prefix):
             return name
     return {"/": "home", "/lookup": "lookup", "/demo": "demo", "/guides": "guides", "/states": "states",
             "/compare": "compare", "/llms.txt": "llms.txt", "/llms-full.txt": "llms-full.txt",
-            "/robots.txt": "robots.txt", "/welcome": "welcome"}.get(path, "other")
+            "/robots.txt": "robots.txt", "/welcome": "welcome",
+            "/local-officials-data": "data-offer"}.get(path, "other")
 
 
 def bot_name(ua: str) -> str | None:
@@ -294,7 +295,7 @@ class Analytics:
         if status == 429:
             COLLECTOR.add("limited", group)
             return
-        if group in ("api_lookup", "api_demo", "download"):
+        if group in ("api_lookup", "api_demo", "api_enquiry", "download"):
             COLLECTOR.add("api", group)
             return
         bot = bot_name(ua)
@@ -381,7 +382,7 @@ def authorized(headers: dict) -> bool:
     return False
 
 
-def stats_html(s: dict) -> str:
+def stats_html(s: dict, enquiries: list[dict] | None = None) -> str:
     def table(title, d, k="", v="Count"):
         if not d:
             return f"<h2>{E(title)}</h2><p class=note>Nothing yet.</p>"
@@ -392,6 +393,11 @@ def stats_html(s: dict) -> str:
                  f"<td class=n>{r.get('tool_calls', 0):,}</td><td class=n>{r.get('uniques_mcp', 0):,}</td></tr>"
                  for r in reversed(s["daily"]))
     t = s
+    eq = "".join(f"<tr><td>{E(q['at'][:16].replace('T', ' '))}</td><td>{E(q['name'])}<br><a href=\"mailto:{E(q['email'])}\">{E(q['email'])}</a>"
+                 f"{'<br>' + E(q['org']) if q['org'] else ''}</td><td>{E(q['need'])}</td><td style='white-space:pre-wrap'>{E(q['message'])}</td></tr>"
+                 for q in enquiries or [])
+    eq_html = ("<h2>Messages from the data page</h2>" + (f"<table><tr><th>Sent (UTC)</th><th>From</th><th>Need</th><th>Message</th></tr>{eq}</table>"
+                                                         if eq else "<p class=note>None yet.</p>"))
     since = t.get("suspects_split_since")
     split = (f" Suspected automated traffic was only separated out from {E(since)}; earlier days' page views and visitors "
              "still include it." if since and any(r["day"] < since for r in t["daily"]) else "")
@@ -404,6 +410,7 @@ th,td{{text-align:left;padding:7px 10px;border-top:1px solid #e3e1da}}.n{{text-a
 <h1>Boundary Atlas stats</h1><p class=note>Last {t['days']} days (since {E(t['since'])}, UTC). Page views and visitors are people
 (requests that look like a real browser); crawlers and browser-looking requests that are probably automated are counted
 separately. Unique counts are approximate (a daily hash, nothing stored about people).{split}</p>
+{eq_html}
 <h2>By day</h2><table><tr><th>Day</th><th class=n>Page views</th><th class=n>Visitors</th><th class=n>Suspected automated</th><th class=n>Crawler hits</th>
 <th class=n>MCP requests</th><th class=n>Tool calls</th><th class=n>Agents</th></tr>{dd}</table>
 <div class=grid><div>{table("Referrals from AI assistants", t.get("ai_referrals", {}), "Assistant")}</div>
@@ -437,10 +444,12 @@ def register(mcp) -> None:
     async def stats(request: Request) -> Response:
         if not authorized({k.lower(): v for k, v in request.headers.items()}):
             return deny()
-        return HTMLResponse(stats_html(summary()), headers={"Cache-Control": "no-store"})
+        from election_atlas import offer
+        return HTMLResponse(stats_html(summary(), offer.recent()), headers={"Cache-Control": "no-store"})
 
     @mcp.custom_route("/stats.json", methods=["GET"])
     async def stats_json(request: Request) -> Response:
         if not authorized({k.lower(): v for k, v in request.headers.items()}):
             return deny()
-        return JSONResponse(summary(), headers={"Cache-Control": "no-store"})
+        from election_atlas import offer
+        return JSONResponse({**summary(), "enquiries": offer.recent()}, headers={"Cache-Control": "no-store"})

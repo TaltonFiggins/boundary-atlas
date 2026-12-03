@@ -161,7 +161,7 @@ def layout(title: str, desc: str, path: str, body: str, ld: list[dict]) -> str:
 of 2020 Census population. Sources: U.S. Census Bureau (public domain), state and county election offices. Boundary
 Atlas is a free MCP server: add
 <code>{E(base)}/mcp</code> to your AI agent. · <a href="/">Home</a> · <a href="/states">All states</a> ·
-<a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/privacy">Privacy</a> · <a href="/llms-full.txt">Agent guide</a></div></footer></body></html>"""
+<a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/local-officials-data">Data for products</a> · <a href="/privacy">Privacy</a> · <a href="/llms-full.txt">Agent guide</a></div></footer></body></html>"""
 
 
 PARTY = {"Democrat": "D", "Republican": "R", "Independent": "I", "Libertarian": "L"}
@@ -223,7 +223,7 @@ def _natural(code: str) -> tuple:
     return (0, int(m.group(2)), m.group(3)) if m else (1, 0, code)
 
 
-def local_districts_html(parent_id: str, level: str = "council_district") -> str:
+def local_districts_html(parent_id: str, level: str = "council_district", heading: str | None = None) -> str:
     """A city's council districts (or a county's board districts) with their members and 2020 residents."""
     db = _db()
     rows = db.execute("SELECT id, code, name, population, extra, source_id FROM geographies INDEXED BY ix_geo_parent "
@@ -243,7 +243,7 @@ def local_districts_html(parent_id: str, level: str = "council_district") -> str
     src = db.execute("SELECT publisher, vintage, url FROM sources WHERE id = ?", (rows[0]["source_id"],)).fetchone()
     note = next((o["note"] for os_ in held.values() for o in os_ if o.get("note")), "")
     link = f' <a href="{E(site_url)}" rel="nofollow noopener" target=_blank>{E(body)} website</a>.' if site_url else ""
-    return (f"<h2>{E(body)} districts</h2><table><tr><th>District</th><th>{E(title)}</th>"
+    return (f"<h2>{E(heading or body + ' districts')}</h2><table><tr><th>District</th><th>{E(title)}</th>"
             f"<th style='text-align:right'>Residents (2020)</th></tr>{trs}</table>"
             f"<p class=note>District lines: {E(src['publisher'] if src else '')}{', ' + E(src['vintage']) if src and src['vintage'] else ''}. "
             f"{E(note)}{link} <a href=\"/lookup\">Look up an address</a> to find its district.</p>")
@@ -682,6 +682,8 @@ there is no national file of these districts. A city that isn't listed either ha
 whole council at large.
 Members are read from the government's own map layer or roster and change after each election: confirm on the council's
 website, linked from each city page.</p>
+<p class=note>Building a product on these districts? <a href="/local-officials-data">Bulk files, higher limits and more
+cities on request</a>.</p>
 {''.join(parts) or '<p>None on file yet.</p>'}
 {mcp_box('find_officials(lat=37.7599, lon=-122.4148)', "Your agent gets the council district, county board district and their members for any point, or the whole council with list_children on a city.")}"""
     css = "<style>ul.cov{columns:2;column-gap:32px;padding-left:18px}ul.cov li{margin:3px 0;break-inside:avoid}h3{margin:10px 0 4px;font-size:15px}@media(max-width:700px){ul.cov{columns:1}}</style>"
@@ -701,7 +703,7 @@ def sitemap_urls(kind: str) -> list[str]:
         return [f"{base}/city/{rg.lower()}/{sl}" for (rg, sl) in sorted(by_key)]
     from election_atlas import guides
     urls = [f"{base}{p}" for p in ("/", "/lookup", "/guides", "/compare", "/privacy", "/demo", "/states", "/local-districts",
-                                   "/llms.txt", "/llms-full.txt")]
+                                   "/local-officials-data",                                    "/llms.txt", "/llms-full.txt")]
     urls += [f"{base}/guides/{g.slug}" for g in guides.GUIDES]
     urls += [f"{base}/state/{r.lower()}" for r in sorted(states())]
     urls += [f"{base}/congressional-district/{cd_slug(r[0], r[1])}" for r in _db().execute(

@@ -1298,3 +1298,65 @@ def test_local_district_codes_read_number_words():
     assert ld.district_code("DISTRICT FOUR") == "4" and ld.district_name("DISTRICT FOUR", "District") == "District 4"
     assert ld.district_code("First Ward") == "1" and ld.district_name("Seventh Ward", "Ward") == "Ward 7"
     assert ld.district_code("Stone") == "stone" and ld.district_name("Jack Jouett", "District") == "Jack Jouett District"
+
+
+# ---------- the data offer page and its form ----------
+
+def test_data_offer_page_and_form(tracked, monkeypatch):
+    c, analytics = tracked
+    from election_atlas import offer
+    monkeypatch.setattr(offer, "LIMITER", None)
+    monkeypatch.setenv("ENQUIRIES_PER_MINUTE", "50")
+    monkeypatch.setenv("ENQUIRIES_PER_DAY", "50")
+    r = c.get("/local-officials-data", headers=BROWSER)
+    t = r.text
+    assert r.status_code == 200 and "City council and county board data for your product" in t
+    assert "<b>1</b><span>cities and towns</span>" in t and "<b>3</b><span>districts</span>" in t
+    assert "<b>2</b><span>districts with the member named</span>" in t      # live counts from the fixture atlas
+    assert 'id=enq' in t and "/api/enquiry" in t and "mailto:" not in t
+    assert "A sample:" not in t                                              # Newark names only 1 of its 2 members
+    assert "/local-officials-data" in c.get("/sitemap-pages.xml").text and "/local-officials-data" in c.get("/llms.txt").text
+    assert 'href="/local-officials-data"' in c.get("/").text and 'href="/local-officials-data"' in c.get("/local-districts").text
+    assert "data-for-products page" in c.get("/privacy").text
+
+    good = {"name": " Ada  Lovelace ", "email": "ada@example.org", "org": "Civic Co", "need": "bulk",
+            "message": "A contact-your-council tool.\nNeed 200 cities.", "website": ""}
+    assert c.post("/api/enquiry", json={**good, "email": "nope"}).status_code == 400
+    assert c.post("/api/enquiry", json={**good, "message": " "}).json()["error"].startswith("Say what")
+    assert c.post("/api/enquiry", json={**good, "message": "x" * 4001}).status_code == 400
+    assert c.post("/api/enquiry", content=b"not json").status_code == 400
+    assert c.post("/api/enquiry", json={**good, "website": "http://spam.example"}).json() == {"ok": True}   # dropped
+    assert offer.recent() == []
+    assert c.post("/api/enquiry", json={**good, "need": "<script>"}).json() == {"ok": True}
+    assert c.post("/api/enquiry", json=good).json() == {"ok": True}
+    got = offer.recent()
+    assert [g["need"] for g in got] == ["bulk", ""] and got[0]["name"] == "Ada Lovelace" and got[0]["org"] == "Civic Co"
+    assert got[0]["message"] == "A contact-your-council tool.\nNeed 200 cities." and set(got[0]) == {"at", "name", "email", "org", "need", "message"}
+
+    s = analytics.summary()
+    assert s["pages"]["data-offer"] == 1 and s["api"]["api_enquiry"] == 7
+    monkeypatch.setenv("STATS_KEY", "k")
+    import base64
+    auth = {"authorization": "Basic " + base64.b64encode(b"stats:k").decode()}
+    assert c.get("/stats.json").status_code == 401
+    assert c.get("/stats.json", headers=auth).json()["enquiries"][0]["email"] == "ada@example.org"
+    page = c.get("/stats", headers=auth).text
+    assert "Messages from the data page" in page and "mailto:ada@example.org" in page and "&lt;script&gt;" not in page
+
+
+def test_data_offer_form_is_limited_per_sender_and_per_day(tracked, monkeypatch):
+    c, _ = tracked
+    from election_atlas import offer
+    monkeypatch.setattr(offer, "LIMITER", None)
+    monkeypatch.setenv("ENQUIRIES_PER_MINUTE", "50")
+    monkeypatch.setenv("ENQUIRIES_PER_DAY", "5")
+    good = {"name": "A", "email": "a@example.org", "message": "Hello"}
+    monkeypatch.setattr(offer, "MAX_PER_DAY_ALL", 1)
+    assert c.post("/api/enquiry", json=good).status_code == 200
+    r = c.post("/api/enquiry", json=good)                                   # the cap across everyone
+    assert r.status_code == 429 and "tomorrow" in r.json()["error"] and len(offer.recent()) == 1
+    monkeypatch.setattr(offer, "MAX_PER_DAY_ALL", 300)
+    for _ in range(3):
+        c.post("/api/enquiry", json=good)
+    r = c.post("/api/enquiry", json=good)                                   # the sixth from one address today
+    assert r.status_code == 429 and "per day" in r.json()["error"] and len(offer.recent()) == 4

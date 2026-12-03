@@ -194,6 +194,7 @@ minute, {per_day:,} a day, 4 at once.
 - [Compare]({base}/compare): Boundary Atlas next to the Census Geocoder, HUD ZIP crosswalk, Cicero, Geocodio and others,
   and when to use each
 - [City council and county board districts]({base}/local-districts): which cities and counties are covered
+- [Local district data for products]({base}/local-officials-data): bulk files, higher limits and more cities, on request
 - [Privacy]({base}/privacy): daily counts only; no IP addresses, stored lookups or cookies
 
 ## Connect
@@ -507,7 +508,7 @@ footer {{ padding:32px 0 48px; color:var(--muted); font-size:13px; border-top:1p
   Sources: U.S. Census Bureau (TIGER/Line, 2020 Census; public domain), state and county election offices,
   Elections Canada, Statistics Canada. Every record lists its own source and licence (<code>data_freshness</code>).
   ZIP codes are Census ZIP Code Tabulation Areas, which approximate USPS ZIP Codes.
-  · <a href="/demo">Map</a> · <a href="/local-districts">Council districts</a> · <a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/privacy">Privacy</a> · <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a> · <a href="{REPO}">GitHub</a>
+  · <a href="/demo">Map</a> · <a href="/local-districts">Council districts</a> · <a href="/local-officials-data">Data for products</a> · <a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/privacy">Privacy</a> · <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a> · <a href="{REPO}">GitHub</a>
 </div></footer>
 </body>
 </html>"""

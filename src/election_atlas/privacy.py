@@ -1,7 +1,7 @@
 """/privacy: what the hosted site and MCP server collect (directory listings need a privacy policy URL).
 
-Keep this in step with analytics.py, demo.py (client_ip, geocode) and lookup.py. SUPPORT_EMAIL, when set, is the
-contact address; otherwise the page points to the contact link only.
+Keep this in step with analytics.py, demo.py (client_ip, geocode), lookup.py and offer.py (the stored form).
+SUPPORT_EMAIL, when set, is the contact address; otherwise the page points to the contact link only.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from starlette.responses import HTMLResponse, Response
 from election_atlas import pages
 
 E = pages.E
-UPDATED = "November 18, 2026"
+UPDATED = "December 3, 2026"
 
 SECTIONS = [
     ("What is collected",
@@ -22,7 +22,9 @@ SECTIONS = [
       "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, rate-limit hits and errors.",
       "A daily count of distinct visitors, made from a random salt that is held in memory and replaced every day, so "
       "visitors can't be linked from one day to the next.",
-      "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics."]),
+      "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics.",
+      "The form on the data-for-products page: if you send it, the name, email address, organization and message you "
+      "type are stored so the message can be answered. It is the only place the site asks who you are."]),
     ("What is not stored",
      ["IP addresses: used in memory to apply the per-IP rate limits, then forgotten. They are never written to disk or "
       "to the analytics database.",
@@ -41,7 +43,8 @@ SECTIONS = [
     ("Retention",
      ["Daily counts are kept so trends can be compared over time; they contain no personal data. Hosting request logs "
       "are kept for the hosting provider's standard log retention period. Download links for large GeoJSON sets expire "
-      "after an hour; the files are generated on request and not kept."]),
+      "after an hour; the files are generated on request and not kept. Messages sent through the data form are kept "
+      "until you ask for them to be deleted."]),
     ("The data itself",
      ["Boundaries and officials come from public sources (U.S. Census Bureau, state and county election offices, "
       "Elections Canada, Statistics Canada, Open States, Wikidata, congress-legislators). Each record names its source "

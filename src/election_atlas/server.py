@@ -36,7 +36,7 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from election_atlas import analytics, billing, boundaries, compare, demo, guides, lookup, pages, privacy, site
+from election_atlas import analytics, billing, boundaries, compare, demo, guides, lookup, offer, pages, privacy, site
 from election_atlas.db import DB_PATH, connect, now
 
 LEVELS = {
@@ -1012,6 +1012,7 @@ lookup.register(mcp) # /lookup page and /api/address (see lookup.py)
 guides.register(mcp) # /guides and /guides/<slug> (see guides.py)
 compare.register(mcp) # /compare (see compare.py)
 privacy.register(mcp) # /privacy (see privacy.py)
+offer.register(mcp)   # /local-officials-data and its form's /api/enquiry (see offer.py)
 analytics.register(mcp)  # /stats, /stats.json behind STATS_KEY (see analytics.py)
 
 
