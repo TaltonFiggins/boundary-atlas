@@ -89,25 +89,21 @@ def page_html() -> str:
         link = src if src.startswith("http") else None
         cells = "".join(f"<td>{E(v)}</td>" for v in vals)
         nm = f'<a href="{E(link)}" rel="nofollow noopener" target=_blank>{E(name)}</a>' if link else f"<b>{E(name)}</b>"
-        body_rows.append(f"<tr{' class=us' if not link else ''}><th>{nm}</th>{cells}</tr>")
+        body_rows.append(f"<tr{' class=table-primary' if not link else ''}><th>{nm}</th>{cells}</tr>")
     other = "".join(f"<li><b>{E(a)}:</b> {E(b)}</li>" for a, b in USE_SOMETHING_ELSE)
     faq = "".join(f"<details><summary>{E(q)}</summary><p>{E(a)}</p></details>" for q, a in FAQ)
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Compare", None)])
     body = f"""{c_html}<h1>Boundary Atlas compared: Census Geocoder, HUD crosswalk, Cicero, Geocodio and others</h1>
-<p class=answer>Boundary Atlas is the only one of these that combines current voting precincts, population-weighted
+<p class=lead>Boundary Atlas is the only one of these that combines current voting precincts, population-weighted
 crosswalks between ZIPs, cities, counties and districts, GeoJSON boundaries and Canada, through a free MCP server with no
 key. The others are better for some jobs: elected officials' names (Cicero, Open States), geocoding (Census Geocoder,
 Geocodio) and real USPS ZIPs (HUD).</p>
-<div class=tablewrap><table class=cmp><tr>{head}</tr>{''.join(body_rows)}</table></div>
+<div class="table-responsive border rounded"><table class="table table-sm mb-0 cmp"><tr>{head}</tr>{''.join(body_rows)}</table></div>
 <p class=note>From each product's own pages, checked {E(CHECKED)}. Prices and features change; follow the links for
 current terms. Spot an error? It'll be fixed.</p>
 <h2>When to use something else</h2><ul>{other}</ul>
 <h2>Questions</h2>{faq}"""
-    css = """<style>.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}.cmp{min-width:1100px;border:0;font-size:14px}
-.cmp th,.cmp td{vertical-align:top}.cmp tr.us{background:#eef3ff}.cmp tr th{background:var(--soft);color:var(--ink);font-size:13px}
-.cmp tr th:first-child{position:sticky;left:0;background:var(--panel);min-width:140px}.cmp tr.us th:first-child{background:#eef3ff}
-details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:8px 0}summary{cursor:pointer;font-weight:600}
-ul li{margin:6px 0}</style>"""
+    css = """<style>.cmp{min-width:1100px;font-size:.875rem}.cmp th:first-child{position:sticky;left:0;min-width:140px}ul li{margin:6px 0}</style>"""
     ld = [c_ld, pages.faq_ld(FAQ)]
     return pages.layout("Boundary Atlas vs Census Geocoder, HUD ZIP crosswalk, Cicero, Geocodio and zip-codes.com",
                         "How Boundary Atlas compares with the Census Geocoder, TIGER/Line, the HUD-USPS ZIP crosswalk, Cicero, "

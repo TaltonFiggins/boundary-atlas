@@ -116,28 +116,32 @@ def leg_label(level: str, name: str, region: str) -> str:
 
 # ---------- layout ----------
 
-CSS = """:root{--bg:#f6f5f1;--panel:#fff;--ink:#1b1d22;--muted:#5d6270;--line:#e3e1da;--soft:#f0efe9;--accent:#1f5eff;
---code-bg:#14161b;--code-ink:#e6e8ee;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--accent)}.wrap{max-width:900px;margin:0 auto;padding-left:20px;padding-right:20px}
-header{background:var(--panel);border-bottom:1px solid var(--line)}header .wrap{display:flex;align-items:center;gap:16px;height:56px}
-.brand{font-weight:700;font-size:17px;text-decoration:none;color:var(--ink)}header nav{margin-left:auto;display:flex;gap:18px;font-size:14px}
-header nav a{color:var(--muted);text-decoration:none}
-.crumbs{font-size:13px;color:var(--muted);margin:22px 0 6px}.crumbs a{color:var(--muted)}
-h1{font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-.01em;margin:0 0 14px}
-.answer{font-size:19px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:16px 18px;margin:0 0 22px}
-h2{font-size:20px;margin:30px 0 10px}
-table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:15px}
-th,td{text-align:left;padding:9px 14px;border-top:1px solid var(--line);vertical-align:top}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-th{font-size:13px;color:var(--muted);font-weight:600;border-top:0;background:var(--soft)}
-.facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
-.fact{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.fact b{display:block;font-size:20px}.fact span{color:var(--muted);font-size:13px}
-.note{color:var(--muted);font-size:14px}.btn{display:inline-block;background:var(--accent);color:#fff;border-radius:8px;padding:9px 14px;font-weight:600;text-decoration:none;margin:4px 8px 4px 0}
-.btn.ghost{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
-pre{background:var(--code-bg);color:var(--code-ink);font:13px/1.5 var(--mono);padding:12px 14px;border-radius:8px;white-space:pre-wrap;word-break:break-all;margin:0}
-.grid-links{columns:4 150px;column-gap:18px;font-size:14px;margin:0;padding:0;list-style:none}.grid-links li{break-inside:avoid;margin:2px 0}
-footer{margin-top:44px;padding:28px 0 44px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
-@media (max-width:640px){header nav a.hide-sm{display:none}table{font-size:14px}th,td{padding:8px 10px}}"""
+BOOTSTRAP = site.BOOTSTRAP_PATH
+
+# The look is Bootstrap 5.3, served from this app (site.register). These rules cover only what it has no class for.
+CSS = """.container{max-width:960px}main h2{font-size:1.5rem;margin-top:2.25rem}main h3{font-size:1.1rem;margin-top:1.25rem}
+.note{font-size:.875em;color:var(--bs-secondary-color)}td.text-end,.facts dt{white-space:nowrap;font-variant-numeric:tabular-nums}
+pre{background:var(--bs-tertiary-bg);border:1px solid var(--bs-border-color);border-radius:var(--bs-border-radius);padding:.75rem 1rem;white-space:pre-wrap;word-break:break-all}
+.grid-links{columns:4 150px;column-gap:1.25rem;font-size:.875rem;margin:0 0 1rem;padding:0;list-style:none}.grid-links li{break-inside:avoid;margin:2px 0}
+details{border-bottom:1px solid var(--bs-border-color);padding:.6rem 0}summary{font-weight:500}details p{margin:.5rem 0 0}"""
+
+
+def head_css() -> str:
+    return f'<link rel=stylesheet href="{BOOTSTRAP}"><style>{CSS}</style>'
+
+
+def navbar(links: list[tuple[str, str, bool]]) -> str:
+    """The top bar. links: (label, href, shown on phones)."""
+    items = "".join(f'<a class="nav-link text-nowrap{"" if small else " d-none d-md-block"}" href="{E(h)}">{E(n)}</a>' for n, h, small in links)
+    return ('<nav class="navbar navbar-expand bg-body-tertiary border-bottom"><div class=container>'
+            f'<a class="navbar-brand fw-semibold" href="/">Boundary Atlas</a><div class="navbar-nav ms-auto small">{items}</div></div></nav>')
+
+
+def facts_html(pairs: list[tuple[str, str]]) -> str:
+    """Key figures as a definition list on one ruled line."""
+    return ('<dl class="facts d-flex flex-wrap column-gap-5 row-gap-2 border-top border-bottom py-3 my-3">' + "".join(
+        f'<div><dt class="fs-5 fw-semibold">{E(a)}</dt><dd class="small text-body-secondary mb-0">{E(b)}</dd></div>'
+        for a, b in pairs) + "</dl>")
 
 
 def layout(title: str, desc: str, path: str, body: str, ld: list[dict]) -> str:
@@ -152,11 +156,10 @@ def layout(title: str, desc: str, path: str, body: str, ld: list[dict]) -> str:
 <meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(desc)}">
 <meta property="og:url" content="{E(url)}"><meta property="og:image" content="{E(base)}/og.jpg">
 <meta name="twitter:card" content="summary_large_image">{site.verification_meta()}
-<script type="application/ld+json">{ld_json}</script><style>{CSS}</style></head>
-<body><header><div class=wrap><a class=brand href="/">Boundary Atlas</a>
-<nav><a href="/lookup">Look up an address</a><a class=hide-sm href="/guides">Guides</a><a class=hide-sm href="/demo">Map</a><a class=hide-sm href="/states">States</a><a class=hide-sm href="/#connect">Add to your agent</a><a href="/llms.txt">llms.txt</a></nav>
-</div></header><main class=wrap>{body}</main>
-<footer><div class=wrap>Cities are Census places (2025 boundaries). ZIP codes are 2020 Census ZIP Code Tabulation Areas
+<script type="application/ld+json">{ld_json}</script>{head_css()}</head>
+<body>{navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False), ("States", "/states", False), ("Add to your agent", "/#connect", False), ("llms.txt", "/llms.txt", False)])}
+<main class=container>{body}</main>
+<footer class="border-top mt-5 py-4 small text-body-secondary"><div class=container>Cities are Census places (2025 boundaries). ZIP codes are 2020 Census ZIP Code Tabulation Areas
 (ZCTAs), which approximate USPS ZIP Codes. Districts are the maps in force for the November 3, 2026 election. Shares are
 of 2020 Census population. Sources: U.S. Census Bureau (public domain), state and county election offices. Boundary
 Atlas is a free MCP server: add
@@ -200,9 +203,9 @@ def officials_html(res: dict, title: str = "Who represents it", show_share: bool
             district = f" ({E(leg_label(lvl, dnames[o['geo_id']], ''))})"
         contact = " · ".join(x for x in (E(o["phone"]) if o.get("phone") else "",
                                          f'<a href="{E(o["contact_form"])}" rel="nofollow noopener" target=_blank>contact form</a>' if o.get("contact_form") else "") if x)
-        share = "" if not show_share else (f"<td class=n>{pct(o['share'])}</td>" if "share" in o else
-                                           "<td class=n></td>" if o["geo_id"].startswith(LOCAL) else
-                                           ("<td class=n>citywide</td>" if o["geo_id"].startswith("us:place:") else "<td class=n>statewide</td>"))
+        share = "" if not show_share else (f"<td class=text-end>{pct(o['share'])}</td>" if "share" in o else
+                                           "<td class=text-end></td>" if o["geo_id"].startswith(LOCAL) else
+                                           ("<td class=text-end>citywide</td>" if o["geo_id"].startswith("us:place:") else "<td class=text-end>statewide</td>"))
         rows.append(f"<tr><td>{E(o['office'])}{district}</td><td>{name}{f' ({E(party)})' if party else ''}</td><td>{contact}</td>{share}</tr>")
         if o.get("note") and o["note"] not in notes:
             notes.append(o["note"])
@@ -210,10 +213,10 @@ def officials_html(res: dict, title: str = "Who represents it", show_share: bool
         code = v.rsplit(":", 1)[1]
         region = next((k for k, s in states().items() if s["fips"] == code[:2]), "")
         rows.append(f"<tr><td>U.S. Representative ({E(cd_label(code, region, True))})</td><td>Vacant</td><td></td>{'<td></td>' if show_share else ''}</tr>")
-    share_h = "<th style='text-align:right'>Share of residents</th>" if show_share else ""
+    share_h = "<th class=text-end>Share of residents</th>" if show_share else ""
     note_html = "".join(f"<p class=note>{E(n)}</p>" for n in notes)
     attrib = "; ".join(s.get("attribution") or s.get("name") for s in res.get("sources", []) if s)
-    return (f"<h2>{E(title)}</h2><table><tr><th>Office</th><th>Member</th><th>Contact</th>{share_h}</tr>{''.join(rows)}</table>"
+    return (f"<h2>{E(title)}</h2><div class=table-responsive><table class=table><tr><th>Office</th><th>Member</th><th>Contact</th>{share_h}</tr>{''.join(rows)}</table></div>"
             f"{summary}{note_html}<p class=note>Officials serving now (members of Congress until January 3, 2027)."
             f"{' Sources: ' + E(attrib) + '.' if attrib else ''}</p>")
 
@@ -239,12 +242,12 @@ def local_districts_html(parent_id: str, level: str = "council_district", headin
     site_url = ex.get("website")
     trs = "".join(
         f"<tr><td>{E(r['name'])}</td><td>{E(', '.join(o['name'] for o in held.get(r['id'], [])) or 'Not on record')}</td>"
-        f"<td class=n>{r['population']:,}</td></tr>" for r in rows)
+        f"<td class=text-end>{r['population']:,}</td></tr>" for r in rows)
     src = db.execute("SELECT publisher, vintage, url FROM sources WHERE id = ?", (rows[0]["source_id"],)).fetchone()
     note = next((o["note"] for os_ in held.values() for o in os_ if o.get("note")), "")
     link = f' <a href="{E(site_url)}" rel="nofollow noopener" target=_blank>{E(body)} website</a>.' if site_url else ""
-    return (f"<h2>{E(heading or body + ' districts')}</h2><table><tr><th>District</th><th>{E(title)}</th>"
-            f"<th style='text-align:right'>Residents (2020)</th></tr>{trs}</table>"
+    return (f"<h2>{E(heading or body + ' districts')}</h2><table class=table><tr><th>District</th><th>{E(title)}</th>"
+            f"<th class=text-end>Residents (2020)</th></tr>{trs}</table>"
             f"<p class=note>District lines: {E(src['publisher'] if src else '')}{', ' + E(src['vintage']) if src and src['vintage'] else ''}. "
             f"{E(note)}{link} <a href=\"/lookup\">Look up an address</a> to find its district.</p>")
 
@@ -275,11 +278,12 @@ def gov_links_html(items: list[tuple[str, str, str]]) -> str:
 
 def crumbs(items: list[tuple[str, str]]) -> tuple[str, dict]:
     base = site.base_url()
-    h = " › ".join(f'<a href="{E(u)}">{E(n)}</a>' if u else E(n) for n, u in items)
+    h = "".join(f'<li class=breadcrumb-item><a href="{E(u)}">{E(n)}</a></li>' if u else
+                f'<li class="breadcrumb-item active" aria-current=page>{E(n)}</li>' for n, u in items)
     ld = {"@type": "BreadcrumbList", "itemListElement": [
         {"@type": "ListItem", "position": i + 1, "name": n, **({"item": base + u} if u else {})}
         for i, (n, u) in enumerate(items)]}
-    return f"<nav class=crumbs aria-label=Breadcrumb>{h}</nav>", ld
+    return f'<nav class=mt-3 aria-label=Breadcrumb><ol class="breadcrumb small mb-2">{h}</ol></nav>', ld
 
 
 def faq_ld(pairs: list[tuple[str, str]]) -> dict:
@@ -360,9 +364,9 @@ def zip_page(code: str) -> str | None:
         if not rs:
             return ""
         body = "".join(
-            f"<tr><td>{(link(r) if link else E(leg_label(level, r['name'], r['region'])))}</td><td class=n>{pct(r['weight']) if r['weight'] > 0 else 'land only'}</td></tr>"
+            f"<tr><td>{(link(r) if link else E(leg_label(level, r['name'], r['region'])))}</td><td class=text-end>{pct(r['weight']) if r['weight'] > 0 else 'land only'}</td></tr>"
             for r in rs)
-        return f"<table><tr><th>{E(LEVEL_NAMES[level])}</th><th style='text-align:right'>Share of ZIP residents</th></tr>{body}</table>"
+        return f"<table class=table><tr><th>{E(LEVEL_NAMES[level])}</th><th class=text-end>Share of ZIP residents</th></tr>{body}</table>"
 
     cd_link = lambda r: f'<a href="/congressional-district/{cd_slug(r["code"], r["region"])}">{E(cd_label(r["code"], r["region"]))}</a> ({E(cd_label(r["code"], r["region"], True))})'
     city_link = lambda r: (f'<a href="/city/{r["region"].lower()}/{city_slug(r["id"])}">{E(r["name"])}</a>'
@@ -377,9 +381,9 @@ def zip_page(code: str) -> str | None:
     c_html, c_ld = crumbs([("Home", "/"), (st["name"], f"/state/{z['region'].lower()}"), (f"ZIP {code}", None)])
     also = f" It also crosses into {_join(extra['also_in'])}." if extra.get("also_in") else ""
     body = f"""{c_html}<h1>ZIP code {E(code)}: {E(where)}</h1>
-<p class=answer>{E(answer)}</p>
-<div class=facts>{''.join(f'<div class=fact><b>{E(a)}</b><span>{E(b)}</span></div>' for a, b in facts)}</div>
-<p><a class=btn href="/demo?zip={E(code)}">See it on the map</a><a class="btn ghost" href="/state/{E(z['region'].lower())}">All of {E(st['name'])}</a></p>
+<p class=lead>{E(answer)}</p>
+{facts_html(facts)}
+<p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/demo?zip={E(code)}">See it on the map</a><a class="btn btn-outline-secondary" href="/state/{E(z['region'].lower())}">All of {E(st['name'])}</a></p>
 <h2>City and county</h2>{table('place', city_link) or '<p class=note>Outside any city or Census-designated place.</p>'}<br>{table('county')}<br>{table('county_subdivision')}
 <h2>Congressional district{'s' if split else ''}</h2>{table('congressional_district', cd_link)}
 {('<p class=note>This ZIP is split between districts. A mailing address in it could be in either; '
@@ -490,9 +494,9 @@ def city_page(region: str, slug: str) -> str | None:
         rs = by.get(level, [])
         if not rs:
             return ""
-        rows_h = "".join(f"<tr><td>{link(r) if link else E(leg_label(level, r['name'], r['region']))}</td><td class=n>{pct(r['weight'])}</td></tr>"
+        rows_h = "".join(f"<tr><td>{link(r) if link else E(leg_label(level, r['name'], r['region']))}</td><td class=text-end>{pct(r['weight'])}</td></tr>"
                          for r in rs)
-        return f"<table><tr><th>{E(LEVEL_NAMES[level])}</th><th style='text-align:right'>Share of residents</th></tr>{rows_h}</table>"
+        return f"<table class=table><tr><th>{E(LEVEL_NAMES[level])}</th><th class=text-end>Share of residents</th></tr>{rows_h}</table>"
 
     cd_link = lambda r: f'<a href="/congressional-district/{cd_slug(r["code"], r["region"])}">{E(cd_label(r["code"], r["region"]))}</a> ({E(cd_label(r["code"], r["region"], True))})'
     zip_items = "".join(f'<li><a href="/zip/{r["code"]}">{r["code"]}</a>{"" if r["weight"] >= 0.995 else f" ({pct(r["weight"])})"}</li>'
@@ -501,8 +505,8 @@ def city_page(region: str, slug: str) -> str | None:
     facts = [(f"{c['population']:,}" if c["population"] else "–", "residents (2020 Census)"),
              (f"{c['land_sqmi']:,.1f} sq mi" if c["land_sqmi"] else "–", "land area"),
              (str(len(zips)), "ZIP codes"), (str(len(cds)), "congressional district" + ("s" if len(cds) != 1 else ""))]
-    body = f"""{c_html}<h1>{E(label)}</h1><p class=answer>{E(answer)}</p>
-<div class=facts>{''.join(f'<div class=fact><b>{E(a)}</b><span>{E(b)}</span></div>' for a, b in facts)}</div>
+    body = f"""{c_html}<h1>{E(label)}</h1><p class=lead>{E(answer)}</p>
+{facts_html(facts)}
 <h2>County</h2>{table('county')}
 <h2>Congressional district{'s' if len(cds) != 1 else ''}</h2>{table('congressional_district', cd_link)}
 {officials_html(_without_local(site._server().find_officials(id=gid)), "Elected officials", show_share=True)}
@@ -557,16 +561,14 @@ def cd_page(slug: str) -> str | None:
               + seat + " This is the map in force for the November 3, 2026 election.")
     title = f"{label} ({short}): counties, ZIP codes and precincts, 2026 map"
     c_html, c_ld = crumbs([("Home", "/"), (st["name"], f"/state/{region.lower()}"), (short, None)])
-    county_rows = "".join(f"<tr><td>{E(r['name'])}</td><td class=n>{pct(r['weight'])}</td></tr>" for r in counties)
+    county_rows = "".join(f"<tr><td>{E(r['name'])}</td><td class=text-end>{pct(r['weight'])}</td></tr>" for r in counties)
     zip_items = "".join(f'<li><a href="/zip/{r["code"]}">{r["code"]}</a>{"" if r["weight"] >= 0.9995 else f" ({pct(r["weight"])})"}</li>'
                         for r in zips)
     towns = by.get("county_subdivision", [])
-    body = f"""{c_html}<h1>{E(label)} ({E(short)})</h1><p class=answer>{E(answer)}</p>
-<div class=facts><div class=fact><b>{d['population']:,}</b><span>residents (2020 Census)</span></div>
-<div class=fact><b>{len(counties)}</b><span>counties</span></div><div class=fact><b>{len(zips):,}</b><span>ZIP codes</span></div>
-<div class=fact><b>{len(by.get('precinct', [])):,}</b><span>voting precincts</span></div></div>
+    body = f"""{c_html}<h1>{E(label)} ({E(short)})</h1><p class=lead>{E(answer)}</p>
+{facts_html([(f"{d['population']:,}", "residents (2020 Census)"), (str(len(counties)), "counties"), (f"{len(zips):,}", "ZIP codes"), (f"{len(by.get('precinct', [])):,}", "voting precincts")])}
 {officials_html(site._server().find_officials(id=d["id"], state_legislators=False), "Who represents " + short)}
-<h2>Counties</h2><table><tr><th>County</th><th style='text-align:right'>Share of the county's residents in {E(short)}</th></tr>{county_rows}</table>
+<h2>Counties</h2><table class=table><tr><th>County</th><th class=text-end>Share of the county's residents in {E(short)}</th></tr>{county_rows}</table>
 <h2>ZIP codes</h2><p class=note>Percentages mark ZIPs only partly in {E(short)}: the share of that ZIP's residents inside it.</p>
 <ul class=grid-links>{zip_items}</ul>
 {f'<h2>Towns</h2><p>{E(_join([r["name"] for r in towns[:40]]))}{" and others" if len(towns) > 40 else ""}.</p>' if towns else ''}
@@ -603,15 +605,15 @@ def state_page(abbr: str) -> str | None:
                         "ORDER BY population DESC, name", (region,)).fetchall()
     c_html, c_ld = crumbs([("Home", "/"), ("States", "/states"), (st["name"], None)])
     cd_rows = "".join(f'<tr><td><a href="/congressional-district/{cd_slug(r["code"], r["region"])}">{E(cd_label(r["code"], r["region"]))}</a></td>'
-                      f'<td>{E(cd_label(r["code"], r["region"], True))}</td><td class=n>{(r["population"] or 0):,}</td></tr>' for r in cds)
+                      f'<td>{E(cd_label(r["code"], r["region"], True))}</td><td class=text-end>{(r["population"] or 0):,}</td></tr>' for r in cds)
     zip_items = "".join(f'<li><a href="/zip/{z}">{z}</a></li>' for z in zips)
     city_items = "".join(f'<li><a href="/city/{region.lower()}/{city_slug(r["id"])}">{E(r["name"])}</a></li>'
                          for r in cities if city_slug(r["id"]))
-    body = f"""{c_html}<h1>{E(st['name'])}: cities, counties, ZIP codes and districts</h1><p class=answer>{E(answer)}</p>
+    body = f"""{c_html}<h1>{E(st['name'])}: cities, counties, ZIP codes and districts</h1><p class=lead>{E(answer)}</p>
 <h2>Cities and towns</h2><p class=note>Largest first. Each page lists the city's county, districts and ZIP codes.</p>
 <ul class=grid-links>{city_items}</ul>
 {officials_html(site._server().find_officials(id=f"us:state:{st['fips']}", state_legislators=False), "Members of Congress from " + st['name'])}
-<h2>Congressional districts (2026)</h2><table><tr><th>District</th><th>Short</th><th style='text-align:right'>2020 population</th></tr>{cd_rows}</table>
+<h2>Congressional districts (2026)</h2><table class=table><tr><th>District</th><th>Short</th><th class=text-end>2020 population</th></tr>{cd_rows}</table>
 <h2>ZIP codes in {E(st['name'])}</h2><p class=note>Each page lists the ZIP's congressional and legislative districts, with population shares where it's split.</p>
 <ul class=grid-links>{zip_items}</ul>
 {mcp_box(f'list_geographies(country="US", level="congressional_district", region="{region}")', f"Your agent can list, look up and map every district and precinct in {st['name']}.")}"""
@@ -624,7 +626,7 @@ def states_index() -> str:
     items = "".join(f'<li><a href="/state/{r.lower()}">{E(v["name"])}</a></li>'
                     for r, v in sorted(states().items(), key=lambda kv: kv[1]["name"]))
     c_html, c_ld = crumbs([("Home", "/"), ("States", None)])
-    body = f"""{c_html}<h1>Boundaries by state</h1><p class=answer>Cities, counties, ZIP codes, congressional and state
+    body = f"""{c_html}<h1>Boundaries by state</h1><p class=lead>Cities, counties, ZIP codes, congressional and state
 legislative districts and voting precincts for every state, DC and Puerto Rico; districts as in force for the
 November 3, 2026 election.</p>
 <ul class=grid-links>{items}</ul>"""
@@ -674,8 +676,8 @@ def local_index() -> str:
               f"named for {n_members:,} districts. Each map comes from an official GIS layer: "
               "the city's or county's own, or its state's.")
     body = f"""{c_html}<h1>City council and county board districts</h1>
-<p class=answer>{E(answer)}</p>
-<p><a class=btn href="/lookup">Find my council district</a></p>
+<p class=lead>{E(answer)}</p>
+<p><a class="btn btn-primary" href="/lookup">Find my council district</a></p>
 <p class=note>Coverage starts with the largest cities and counties and grows entry by entry, plus whole states
 where the state publishes one official layer (among them Michigan, Wisconsin, South Carolina, Arkansas and Oklahoma);
 there is no national file of these districts. A city that isn't listed either has no map on file yet or elects its
@@ -686,7 +688,7 @@ website, linked from each city page.</p>
 cities on request</a>.</p>
 {''.join(parts) or '<p>None on file yet.</p>'}
 {mcp_box('find_officials(lat=37.7599, lon=-122.4148)', "Your agent gets the council district, county board district and their members for any point, or the whole council with list_children on a city.")}"""
-    css = "<style>ul.cov{columns:2;column-gap:32px;padding-left:18px}ul.cov li{margin:3px 0;break-inside:avoid}h3{margin:10px 0 4px;font-size:15px}@media(max-width:700px){ul.cov{columns:1}}</style>"
+    css = "<style>ul.cov{columns:2;column-gap:32px;padding-left:18px}ul.cov li{margin:3px 0;break-inside:avoid}@media(max-width:700px){ul.cov{columns:1}}</style>"
     title = "City council and county board districts: which cities and counties are covered"
     return layout(title, answer, "/local-districts", css + body,
                   [c_ld, faq_ld([("Which cities have city council district maps in Boundary Atlas?", answer)])])
@@ -717,7 +719,7 @@ def urlset(urls: list[str]) -> str:
 
 
 def not_found(what: str) -> Response:
-    body = f'<h1>Not found</h1><p class=answer>{E(what)}</p><p><a href="/states">Browse by state</a> · <a href="/demo">Map demo</a></p>'
+    body = f'<h1>Not found</h1><p class=lead>{E(what)}</p><p><a href="/states">Browse by state</a> · <a href="/demo">Map demo</a></p>'
     return HTMLResponse(layout("Not found · Boundary Atlas", what, "/", body, []), status_code=404)
 
 

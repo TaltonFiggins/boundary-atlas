@@ -826,13 +826,25 @@ def test_canonical_host_redirects_pages_but_not_apis(monkeypatch):
         assert c.get("/zip/07102", follow_redirects=False).status_code == 200   # off unless set
 
 
+def test_pages_use_the_bootstrap_stylesheet_served_here(client):
+    from election_atlas import pages
+    for path in ("/", "/lookup", "/zip/07102", "/guides", "/compare", "/privacy"):
+        t = client.get(path).text
+        assert f'<link rel=stylesheet href="{pages.BOOTSTRAP}">' in t, path
+        assert "http" not in pages.BOOTSTRAP                           # no request to another host
+        assert "border-left:4px" not in t and "#f6f5f1" not in t, path
+    r = client.get(pages.BOOTSTRAP)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/css") and "Bootstrap  v5.3.3" in r.text[:200]
+    assert "immutable" in r.headers["cache-control"]
+
+
 def test_home_page_has_the_address_lookup(client):
     t = client.get("/").text
-    assert "<h2>Look up any address</h2>" in t and '<form id=f class=lookup' in t
+    assert "<h2>Look up any address</h2>" in t and '<form id=f class="lookup' in t
     assert "fetch('/api/address'" in t and 'data-addr="233 S Wacker Dr, Chicago, IL 60606"' in t
     assert "?address=" not in t                                        # the address never goes in a URL
     l = client.get("/lookup").text
-    assert '<form id=f class=lookup' in l and "the mayor" in l and "are coming" not in l
+    assert '<form id=f class="lookup' in l and "the mayor" in l and "are coming" not in l
 
 
 # ---------- search and address lookup (MCP) ----------
@@ -1311,8 +1323,9 @@ def test_data_offer_page_and_form(tracked, monkeypatch):
     r = c.get("/local-officials-data", headers=BROWSER)
     t = r.text
     assert r.status_code == 200 and "City council and county board data for your product" in t
-    assert "<b>1</b><span>cities and towns</span>" in t and "<b>3</b><span>districts</span>" in t
-    assert "<b>2</b><span>districts with the member named</span>" in t      # live counts from the fixture atlas
+    assert '>1</dt><dd class="small text-body-secondary mb-0">cities and towns</dd>' in t
+    assert '>3</dt><dd class="small text-body-secondary mb-0">districts</dd>' in t
+    assert '>2</dt><dd class="small text-body-secondary mb-0">districts with the member named</dd>' in t      # live counts from the fixture atlas
     assert 'id=enq' in t and "/api/enquiry" in t and "mailto:" not in t
     assert "A sample:" not in t                                              # Newark names only 1 of its 2 members
     assert "/local-officials-data" in c.get("/sitemap-pages.xml").text and "/local-officials-data" in c.get("/llms.txt").text

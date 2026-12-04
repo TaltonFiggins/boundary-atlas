@@ -14,8 +14,8 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
 :root {
-  --bg: #f6f5f1; --panel: #ffffff; --ink: #1b1d22; --muted: #5d6270; --line: #e3e1da; --soft: #f0efe9;
-  --accent: #1f5eff; --accent-ink: #ffffff; --code-bg: #14161b; --code-ink: #e6e8ee; --warn-bg: #fff6e0; --warn: #7a5300;
+  --bg: #f8f9fa; --panel: #ffffff; --ink: #212529; --muted: #5c636a; --line: #dee2e6; --soft: #f1f3f5;
+  --accent: #0d6efd; --accent-ink: #ffffff; --code-bg: #14161b; --code-ink: #e6e8ee; --warn-bg: #fff6e0; --warn: #7a5300;
   --zcta: #111318; --county: #6b6f7b; --cd: #7b3fe4; --ss: #0a8f7a; --sh: #e2621b; --err: #b42318;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -321,7 +321,7 @@ function addLayers() {
   map.addLayer({id: 'area-line', type: 'line', source: 'area-whole', paint: {'line-color': ['get', '_line'], 'line-width': 2.6},
     layout: {'line-join': 'round', 'line-cap': 'round'}});
   map.addLayer({id: 'zcta-line', type: 'line', source: 'zcta', paint: {'line-color': '#111318', 'line-width': 3.2}, layout: {'line-join': 'round'}});
-  map.addLayer({id: 'hl', type: 'line', source: 'hl', paint: {'line-color': '#1f5eff', 'line-width': 6, 'line-opacity': 0.55}});
+  map.addLayer({id: 'hl', type: 'line', source: 'hl', paint: {'line-color': '#0d6efd', 'line-width': 6, 'line-opacity': 0.55}});
   if (style.glyphs) {   // names on the map need the basemap's fonts (the plain fallback style has none)
     const f = style.layers.find(l => l.type === 'symbol' && Array.isArray(l.layout?.['text-font']) && typeof l.layout['text-font'][0] === 'string'
       && !/italic/i.test(l.layout['text-font'][0]));
@@ -380,7 +380,7 @@ function draw(data) {
   map.getSource('hl').setData(EMPTY);
   applyMode();
   if (marker) { marker.remove(); marker = null; }
-  if (data.point) marker = new maplibregl.Marker({color: '#1f5eff'}).setLngLat([data.point.lon, data.point.lat]).addTo(map);
+  if (data.point) marker = new maplibregl.Marker({color: '#0d6efd'}).setLngLat([data.point.lon, data.point.lat]).addTo(map);
   wide = false;
   fit(data.bbox);
   const tag = $('#maptag');

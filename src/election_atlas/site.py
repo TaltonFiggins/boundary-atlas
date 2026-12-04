@@ -26,6 +26,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 TOOLS = ("search_geographies", "lookup_address", "get_geography", "list_children", "list_geographies",
          "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary")
 REPO = "https://github.com/TaltonFiggins/boundary-atlas"
+BOOTSTRAP_PATH = "/assets/bootstrap-5.3.3.min.css"   # pages.BOOTSTRAP links it
 
 # What people ask an assistant, answered from what the atlas actually holds. Shown on the page and as FAQPage JSON-LD.
 FAQ = [
@@ -339,25 +340,26 @@ def home_html() -> str:
     per_minute, per_day = _limits()
     e = html.escape
     c = counts()
-    stats = "".join(f"<div class=stat><b>{c[(cc, lvl)]:,}</b><span>{e(label)}</span></div>"
+    stats = "".join(f"<tr><td>{e(label[:1].upper() + label[1:])}</td><td class=text-end>{c[(cc, lvl)]:,}</td></tr>"
                     for cc, lvl, label in LEVEL_LABELS if c.get((cc, lvl)))
-    connect = "".join(f"<div class=conn><h3>{e(label)}</h3><pre><code>{e(line)}</code></pre></div>"
+    connect = "".join(f"<div class=col><h3 class=\"h6 mt-0\">{e(label)}</h3><pre><code>{e(line)}</code></pre></div>"
                       for label, line in connect_lines(mcp))
     examples = "".join(f"<li>{e(x)}</li>" for x in EXAMPLES)
-    tools = "".join(f"<tr><th><code>{e(n)}</code></th><td>{e(_tool_doc(n))}</td></tr>" for n in TOOLS)
+    tools = "".join(f"<tr><th scope=row class=text-nowrap><code>{e(n)}</code></th><td>{e(_tool_doc(n))}</td></tr>" for n in TOOLS)
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a.format(mcp=mcp, per_minute=per_minute, per_day=f'{per_day:,}'))}</p></details>"
                   for q, a in FAQ)
     from election_atlas import lookup, pages
     lookup_widget = lookup.WIDGET_CSS + lookup.widget_html()
-    states_links = "<ul class=states>" + "".join(
+    states_links = "<ul class=grid-links>" + "".join(
         f'<li><a href="/state/{r.lower()}">{e(v["name"])}</a></li>'
         for r, v in sorted(pages.states().items(), key=lambda kv: kv[1]["name"])) + "</ul>"
     donate = os.environ.get("DONATE_URL", "")
-    support = (f'<a class="btn ghost" href="{e(donate)}" target=_blank rel=noopener>Support it</a>' if donate else "")
+    support = (f'<a class="btn btn-outline-secondary" href="{e(donate)}" target=_blank rel=noopener>Support it</a>' if donate else "")
     title = "Boundary Atlas: MCP server for US cities, ZIP codes, counties, districts and precincts"
     desc = ("Give your AI agent US and Canadian boundaries: cities, ZIP codes, counties, congressional and state "
             "legislative districts (2026 maps) and precincts. Point lookups, ZIP crosswalks and GeoJSON. No key needed.")
-    uses = "".join(f'<a class=use href="/guides/{g}"><h3>{e(t)}</h3><p>{e(d)}</p></a>' for t, d, g in USES)
+    uses = "".join(f'<a class="list-group-item list-group-item-action" href="/guides/{g}"><div class=fw-semibold>{e(t)}</div>'
+                   f'<div class=note>{e(d)}</div></a>' for t, d, g in USES)
     return f"""<!doctype html>
 <html lang=en>
 <head>
@@ -378,133 +380,79 @@ def home_html() -> str:
 <meta name="twitter:title" content="{e(title)}">
 <meta name="twitter:description" content="{e(desc)}">
 <meta name="twitter:image" content="{e(base)}/og.jpg">
-<link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6efd'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script type="application/ld+json">{_ld(per_minute, per_day)}</script>
-<style>
-:root {{ --bg:#f6f5f1; --panel:#fff; --ink:#1b1d22; --muted:#5d6270; --line:#e3e1da; --soft:#f0efe9; --accent:#1f5eff;
-  --code-bg:#14161b; --code-ink:#e6e8ee; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }}
-* {{ box-sizing:border-box; }}
-html,body {{ margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }}
-a {{ color:var(--accent); }}
-.wrap {{ max-width:1040px; margin:0 auto; padding:0 20px; }}
-header {{ background:var(--panel); border-bottom:1px solid var(--line); }}
-header .wrap {{ display:flex; align-items:center; gap:16px; height:56px; }}
-.brand {{ font-weight:700; font-size:17px; text-decoration:none; color:var(--ink); }}
-header nav {{ margin-left:auto; display:flex; gap:18px; font-size:14px; }}
-header nav a {{ color:var(--muted); text-decoration:none; }}
-.btn {{ display:inline-flex; align-items:center; border-radius:8px; padding:10px 16px; font-weight:600; text-decoration:none; }}
-.btn.primary {{ background:var(--accent); color:#fff; }}
-.btn.ghost {{ background:var(--soft); color:var(--ink); border:1px solid var(--line); }}
-.hero {{ padding-top:64px; padding-bottom:40px; }}
-.hero h1 {{ font-size:clamp(32px,5vw,50px); line-height:1.08; letter-spacing:-.02em; margin:0 0 16px; max-width:820px; }}
-.hero p {{ font-size:19px; color:var(--muted); max-width:720px; margin:0 0 24px; }}
-.cta {{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }}
-.trybox {{ background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px 20px 8px;
-  margin:6px 0 24px; box-shadow:0 2px 12px rgba(0,0,0,.05); }}
-.trybox h2 {{ margin:0 0 2px; font-size:20px; }} .trybox .sub {{ font-size:15px; margin:0 0 10px; }}
-.endpoint {{ margin-top:18px; font-size:14px; color:var(--muted); }}
-.endpoint code {{ word-break:break-all; font-family:var(--mono); background:var(--panel); border:1px solid var(--line); padding:3px 8px; border-radius:6px; color:var(--ink); }}
-.shot {{ display:block; width:100%; height:auto; border-radius:12px; border:1px solid var(--line); box-shadow:0 8px 30px rgba(0,0,0,.08); margin-top:36px; }}
-section {{ padding:44px 0; border-top:1px solid var(--line); }}
-h2 {{ font-size:26px; letter-spacing:-.01em; margin:0 0 6px; }}
-.lede {{ color:var(--muted); margin:0 0 22px; max-width:720px; }}
-.uses {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; }}
-.use {{ display:block; text-decoration:none; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }}
-.use h3 {{ margin:0 0 4px; font-size:16px; }} .use p {{ margin:0; color:var(--muted); font-size:15px; }}
-.stats {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }}
-.stat {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }}
-.stat b {{ display:block; font-size:24px; font-variant-numeric:tabular-nums; }}
-.stat span {{ color:var(--muted); font-size:14px; }}
-.conns {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }}
-.conn h3 {{ font-size:14px; margin:0 0 6px; }}
-pre {{ margin:0; background:var(--code-bg); color:var(--code-ink); font:13px/1.5 var(--mono); padding:12px 14px; border-radius:8px; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }}
-ul.ex {{ margin:0; padding-left:20px; }} ul.ex li {{ margin:6px 0; }}
-table {{ width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:15px; }}
-th,td {{ text-align:left; vertical-align:top; padding:10px 14px; border-top:1px solid var(--line); }}
-th {{ white-space:nowrap; font-weight:600; }} th code,td code {{ font-family:var(--mono); font-size:13px; }}
-ul.states {{ columns:4 160px; column-gap:18px; list-style:none; padding:0; margin:0; font-size:15px; }}
-ul.states li {{ margin:3px 0; break-inside:avoid; }}
-details {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin:10px 0; }}
-summary {{ cursor:pointer; font-weight:600; }}
-details p {{ margin:10px 0 2px; color:#33363d; }}
-footer {{ padding:32px 0 48px; color:var(--muted); font-size:13px; border-top:1px solid var(--line); }}
-@media (max-width:640px) {{ header nav a.hide-sm {{ display:none; }} .hero {{ padding-top:36px; }} table,tbody,tr,th,td {{ display:block; }} th {{ white-space:normal; border-top:1px solid var(--line); padding-bottom:0; }} td {{ border-top:0; padding-top:4px; overflow-wrap:anywhere; }} }}
-</style>
+{pages.head_css()}
 </head>
 <body>
-<header><div class=wrap>
-  <a class=brand href="/">Boundary Atlas</a>
-  <nav><a href="/lookup">Look up an address</a><a class=hide-sm href="/guides">Guides</a><a class=hide-sm href="/demo">Map</a><a class=hide-sm href="/states">States</a><a class=hide-sm href="#connect">Connect</a><a class=hide-sm href="#faq">FAQ</a><a href="/llms.txt">llms.txt</a></nav>
-</div></header>
+{pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False), ("States", "/states", False), ("Connect", "#connect", False), ("FAQ", "#faq", False), ("llms.txt", "/llms.txt", False)])}
 <main>
-<div class="wrap hero">
+<div class="container py-5">
   <h1>Boundaries for AI agents.</h1>
-  <p>Boundary Atlas is an MCP server with every US city, ZIP code, county, congressional and state legislative
+  <p class=lead>Boundary Atlas is an MCP server with every US city, ZIP code, county, congressional and state legislative
   district (the 2026 maps) and voting precinct, plus Canadian ridings and polling divisions. Your agent can find what
   contains any address, cross between them with population shares, and draw GeoJSON maps, with the source on every
   record. No key, no sign-up.</p>
-  <div class=trybox>
-    <h2>Look up any address</h2>
-    <p class=sub>See it on the map with its city, county, ZIP code, districts and voting precinct, and who represents
-    it: Congress, the state legislature and, in the largest cities and counties, the city council and county board.
-    Your address isn't stored.</p>
-    {lookup_widget}
-  </div>
-  <div class=cta><a class="btn primary" href="#connect">Add it to your agent</a><a class="btn ghost" href="/demo?zip=60611">Try the map</a>{support}</div>
-  <div class=endpoint>MCP endpoint: <code>{e(mcp)}</code></div>
-  <a href="/demo?zip=07102"><img class=shot src="/og.jpg" width=1200 height=630 alt="The Boundary Atlas map for ZIP 07102 in Newark: the ZIP outline, its 14 precincts, and the line where congressional districts 10 and 8 split it"></a>
+  <h2>Look up any address</h2>
+  <p>See it on the map with its city, county, ZIP code, districts and voting precinct, and who represents
+  it: Congress, the state legislature and, in the largest cities and counties, the city council and county board.
+  Your address isn't stored.</p>
+  {lookup_widget}
+  <p class="d-flex flex-wrap gap-2 mt-4"><a class="btn btn-primary" href="#connect">Add it to your agent</a><a class="btn btn-outline-secondary" href="/demo?zip=60611">Try the map</a>{support}</p>
+  <p class=note>MCP endpoint: <code>{e(mcp)}</code></p>
+  <a href="/demo?zip=07102"><img class="img-fluid border rounded mt-3" src="/og.jpg" width=1200 height=630 alt="The Boundary Atlas map for ZIP 07102 in Newark: the ZIP outline, its 14 precincts, and the line where congressional districts 10 and 8 split it"></a>
 </div>
 
-<section><div class=wrap>
-  <h2>What people use it for</h2>
-  <p class=lede>Each links to a step-by-step guide with a live example. <a href="/guides">All guides</a> ·
+<section class="border-top py-5"><div class=container>
+  <h2 class=mt-0>What people use it for</h2>
+  <p class=text-body-secondary>Each links to a step-by-step guide with a live example. <a href="/guides">All guides</a> ·
   <a href="/lookup">Look up an address</a></p>
-  <div class=uses>{uses}</div>
+  <div class=list-group>{uses}</div>
 </div></section>
 
-<section><div class=wrap>
-  <h2>What's in it</h2>
-  <p class=lede>Census cities, towns, ZIP codes and counties; congressional and state legislative districts as in force
+<section class="border-top py-5"><div class=container>
+  <h2 class=mt-0>What's in it</h2>
+  <p class=text-body-secondary>Census cities, towns, ZIP codes and counties; congressional and state legislative districts as in force
   for the November 3, 2026 election, including the mid-decade redraws; and current official precincts for about 92% of
   the US population, from 34 statewide files and 437 county, town and municipio sources, with 2020 Census voting
   districts elsewhere.</p>
-  <div class=stats>{stats}</div>
+  <div class=row><div class=col-md-7><table class="table table-sm"><tr><th>Boundary</th><th class=text-end>On file</th></tr>{stats}</table></div></div>
 </div></section>
 
-<section id=connect><div class=wrap>
-  <h2>Connect</h2>
-  <p class=lede>Streamable HTTP, no authentication. Limits per IP address: {per_minute} requests a minute,
+<section id=connect class="border-top py-5"><div class=container>
+  <h2 class=mt-0>Connect</h2>
+  <p class=text-body-secondary>Streamable HTTP, no authentication. Limits per IP address: {per_minute} requests a minute,
   {per_day:,} a day. Agents can read <a href="/llms.txt">/llms.txt</a> or the full guide at
   <a href="/llms-full.txt">/llms-full.txt</a>.</p>
-  <div class=conns>{connect}</div>
+  <div class="row row-cols-1 row-cols-md-2 g-4">{connect}</div>
 </div></section>
 
-<section><div class=wrap>
-  <h2>Ask your agent</h2>
-  <ul class=ex>{examples}</ul>
+<section class="border-top py-5"><div class=container>
+  <h2 class=mt-0>Ask your agent</h2>
+  <ul>{examples}</ul>
 </div></section>
 
-<section><div class=wrap>
-  <h2>Tools</h2>
-  <p class=lede>Eleven read-only tools. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
+<section class="border-top py-5"><div class=container>
+  <h2 class=mt-0>Tools</h2>
+  <p class=text-body-secondary>Eleven read-only tools. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
   <code>ca:federal_electoral_district:35001</code>.</p>
-  <table>{tools}</table>
+  <div class=table-responsive><table class=table>{tools}</table></div>
 </div></section>
 
-<section id=browse><div class=wrap>
-  <h2>Browse by state</h2>
-  <p class=lede>Every state's cities, ZIP codes and districts, each with its own page: which city, county and districts
+<section id=browse class="border-top py-5"><div class=container>
+  <h2 class=mt-0>Browse by state</h2>
+  <p class=text-body-secondary>Every state's cities, ZIP codes and districts, each with its own page: which city, county and districts
   a ZIP is in, which districts and ZIPs a city spans. <a href="/zip/90210">ZIP 90210</a>,
   <a href="/city/il/chicago">Chicago</a> and <a href="/congressional-district/nj-10">NJ-10</a> are examples.</p>
   {states_links}
 </div></section>
 
-<section id=faq><div class=wrap>
-  <h2>Questions</h2>
+<section id=faq class="border-top py-5"><div class=container>
+  <h2 class=mt-0>Questions</h2>
   {faq}
 </div></section>
 </main>
-<footer><div class=wrap>
+<footer class="border-top py-4 small text-body-secondary"><div class=container>
   Sources: U.S. Census Bureau (TIGER/Line, 2020 Census; public domain), state and county election offices,
   Elections Canada, Statistics Canada. Every record lists its own source and licence (<code>data_freshness</code>).
   ZIP codes are Census ZIP Code Tabulation Areas, which approximate USPS ZIP Codes.
@@ -579,6 +527,14 @@ def register(mcp) -> None:
         if not key:
             return PlainTextResponse("", status_code=404)
         return PlainTextResponse(key, headers=cache)
+
+    @mcp.custom_route(BOOTSTRAP_PATH, methods=["GET"])
+    async def bootstrap_css(request: Request) -> Response:
+        """Bootstrap's stylesheet (MIT), served from here so pages make no request to another host. The version is
+        in the path, so it can be cached for good."""
+        data = resources.files("election_atlas").joinpath("static/bootstrap-5.3.3.min.css").read_bytes()
+        return Response(data, media_type="text/css; charset=utf-8",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     @mcp.custom_route("/og.jpg", methods=["GET"])
     async def og(request: Request) -> Response:

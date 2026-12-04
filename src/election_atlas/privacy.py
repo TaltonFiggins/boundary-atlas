@@ -61,7 +61,7 @@ def page_html() -> str:
         parts.append(f"<h2>{E(h)}</h2><ul>" + "".join(f"<li>{E(i)}</li>" for i in items) + "</ul>")
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Privacy", None)])
     body = f"""{c_html}<h1>Privacy policy</h1>
-<p class=answer>Boundary Atlas is free and needs no account. It counts usage per day to see what's useful, keeps no IP
+<p class=lead>Boundary Atlas is free and needs no account. It counts usage per day to see what's useful, keeps no IP
 addresses, stores no addresses you look up, and sets no cookies.</p>
 {''.join(parts)}
 <h2>Contact</h2><p>{contact}</p>

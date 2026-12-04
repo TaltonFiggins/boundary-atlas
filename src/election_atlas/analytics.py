@@ -64,7 +64,7 @@ SEARCH_REFS = {"google.": "Google", "bing.com": "Bing", "duckduckgo.com": "DuckD
 SOCIAL_REFS = {"t.co": "X", "x.com": "X", "twitter.com": "X", "linkedin.com": "LinkedIn", "lnkd.in": "LinkedIn",
                "reddit.com": "Reddit", "news.ycombinator.com": "Hacker News", "facebook.com": "Facebook",
                "github.com": "GitHub", "bsky.app": "Bluesky", "threads.net": "Threads"}
-SKIP = ("/healthz", "/og.jpg", "/favicon", "/indexnow.txt", "/stats")
+SKIP = ("/healthz", "/og.jpg", "/favicon", "/indexnow.txt", "/stats", "/assets/")
 
 
 def page_group(path: str) -> str | None:

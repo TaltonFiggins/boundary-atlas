@@ -41,9 +41,9 @@ def ex_zip_county() -> tuple[str, str]:
     code, pop = row
     res = _S().related_geographies(f"us:zcta:{code}", level="county")
     items = [(r["name"], r["weight"]) for r in _rows(res)]
-    table = "".join(f"<tr><td>{E(n)}</td><td class=n>{pages.pct(w)}</td><td class=n>{round(1000 * w):,}</td></tr>" for n, w in items)
+    table = "".join(f"<tr><td>{E(n)}</td><td class=text-end>{pages.pct(w)}</td><td class=text-end>{round(1000 * w):,}</td></tr>" for n, w in items)
     html_ = (f"<p>ZIP <a href=\"/zip/{code}\">{code}</a> ({pop:,} residents) is split across {len(items)} counties. "
-             f"A count of 1,000 recorded for this ZIP splits like this:</p><table><tr><th>County</th>"
+             f"A count of 1,000 recorded for this ZIP splits like this:</p><table class=table><tr><th>County</th>"
              f"<th style='text-align:right'>Share of ZIP residents</th><th style='text-align:right'>Of 1,000</th></tr>{table}</table>"
              f"<pre>related_geographies(id=\"us:zcta:{code}\", level=\"county\")</pre>")
     summary = f"ZIP {code} splits across " + pages._join([f"{n} ({pages.pct(w)})" for n, w in items]) + "."
@@ -56,7 +56,7 @@ def ex_address() -> tuple[str, str]:
     d = lookup.describe(lat, lon)
     rows = "".join(f"<tr><td>{E(i['label'])}</td><td>{E(i['name'])}</td></tr>" for i in d["items"])
     cd = next((i["name"] for i in d["items"] if i["label"] == "Congressional district"), "")
-    html_ = (f"<p>233 S Wacker Dr, Chicago (Willis Tower), at {lat}, {lon}:</p><table><tr><th>Level</th><th>Result</th></tr>{rows}</table>"
+    html_ = (f"<p>233 S Wacker Dr, Chicago (Willis Tower), at {lat}, {lon}:</p><table class=table><tr><th>Level</th><th>Result</th></tr>{rows}</table>"
              f"<pre>locate_point(lat={lat}, lon={lon})</pre>")
     return html_, f"233 S Wacker Dr, Chicago is in {cd}."
 
@@ -94,7 +94,7 @@ def ex_city_limits() -> tuple[str, str]:
         d = lookup.describe(lat, lon)
         city = next((i for i in d["items"] if i["label"] == "City or town"), None)
         rows.append(f"<tr><td>{E(label)}</td><td>{E(city['name'] if city else '–')}</td><td>{E((city or {}).get('detail') or 'Incorporated city')}</td></tr>")
-    html_ = ("<table><tr><th>Point</th><th>Place</th><th>Status</th></tr>" + "".join(rows) + "</table>"
+    html_ = ("<table class=table><tr><th>Point</th><th>Place</th><th>Status</th></tr>" + "".join(rows) + "</table>"
              "<pre>locate_point(lat=38.9847, lon=-77.0947)   # Bethesda: a Census-designated place, not a city</pre>")
     return html_, "Bethesda, MD is a Census-designated place (unincorporated); Beverly Hills, CA is an incorporated city."
 
@@ -104,7 +104,7 @@ def ex_canada() -> tuple[str, str]:
     d = lookup.describe(43.6532, -79.3832)   # Toronto City Hall
     rows = "".join(f"<tr><td>{E(i['label'])}</td><td>{E(i['name'])}</td></tr>" for i in d["items"])
     riding = next((i["name"] for i in d["items"] if i["label"] == "Federal riding"), "")
-    html_ = (f"<p>Toronto City Hall (43.6532, -79.3832):</p><table><tr><th>Level</th><th>Result</th></tr>{rows}</table>"
+    html_ = (f"<p>Toronto City Hall (43.6532, -79.3832):</p><table class=table><tr><th>Level</th><th>Result</th></tr>{rows}</table>"
              f"<pre>locate_point(lat=43.6532, lon=-79.3832)</pre>")
     return html_, f"Toronto City Hall is in the federal riding of {riding}."
 
@@ -126,7 +126,7 @@ def ex_who_represents() -> tuple[str, str]:
     if not rows:
         return "", ""
     rep = next((o["name"] for o in res["officials"] if o["office"] == "U.S. Representative"), "")
-    html_ = (f"<p>233 S Wacker Dr, Chicago:</p><table><tr><th>Office</th><th>Name</th><th>Party</th></tr>{rows}</table>"
+    html_ = (f"<p>233 S Wacker Dr, Chicago:</p><table class=table><tr><th>Office</th><th>Name</th><th>Party</th></tr>{rows}</table>"
              f"<pre>find_officials(lat={lat}, lon={lon})</pre>")
     return html_, f"233 S Wacker Dr, Chicago is represented in the U.S. House by {rep}."
 
@@ -139,7 +139,7 @@ def ex_local_websites() -> tuple[str, str]:
                    for g in names for l in links.get(g, []) if l["kind"] == "website")
     if not rows:
         return "", ""
-    return (f"<table><tr><th>Government</th><th>Official website</th></tr>{rows}</table>"
+    return (f"<table class=table><tr><th>Government</th><th>Official website</th></tr>{rows}</table>"
             "<pre>get_geography(id=\"us:place:1714000\")   # links: official website</pre>",
             "Official websites for 15,000+ US cities, towns and counties, each checked to load.")
 
@@ -374,7 +374,7 @@ def guide_page(slug: str) -> str | None:
     caveats = "".join(f"<li>{E(c)}</li>" for c in g.caveats)
     faq = "".join(f"<details><summary>{E(q)}</summary><p>{E(a)}</p></details>" for q, a in g.faq)
     others = "".join(f'<li><a href="/guides/{o.slug}">{E(o.title)}</a></li>' for o in GUIDES if o.slug != g.slug)
-    body = f"""{c_html}<h1>{E(g.title)}</h1><p class=answer>{E(g.lede)}</p>
+    body = f"""{c_html}<h1>{E(g.title)}</h1><p class=lead>{E(g.lede)}</p>
 <h2>Who this is for</h2><ul>{who}</ul>
 <h2>Ask your agent</h2><p class=note>With Boundary Atlas added to Claude, ChatGPT, Cursor or Codex (free, no key;
 <a href="/#connect">how</a>):</p><pre>{E(g.prompt)}</pre>
@@ -383,7 +383,7 @@ def guide_page(slug: str) -> str | None:
 <h2>Things to know</h2><ul>{caveats}</ul>
 {f'<h2>Questions</h2>{faq}' if faq else ''}
 <h2>More guides</h2><ul>{others}</ul>"""
-    css = "<style>details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:8px 0}summary{cursor:pointer;font-weight:600}ol li,ul li{margin:6px 0}</style>"
+    css = "<style>ol li,ul li{margin:6px 0}</style>"
     ld = [c_ld,
           {"@type": "HowTo", "name": g.title, "description": g.lede, "url": f"{base}/guides/{g.slug}",
            "step": [{"@type": "HowToStep", "position": i + 1, "name": t, "text": d} for i, (t, d) in enumerate(g.steps)]}]
@@ -393,15 +393,15 @@ def guide_page(slug: str) -> str | None:
 
 
 def guides_index() -> str:
-    cards = "".join(f'<li><a href="/guides/{g.slug}"><b>{E(g.short)}</b></a><br><span class=note>{E(g.title)}</span></li>'
+    cards = "".join(f'<a class="list-group-item list-group-item-action" href="/guides/{g.slug}"><div class=fw-semibold>{E(g.short)}</div><div class=note>{E(g.title)}</div></a>'
                     for g in GUIDES)
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Guides", None)])
     body = f"""{c_html}<h1>Guides: what you can do with Boundary Atlas</h1>
-<p class=answer>Step-by-step guides for the common jobs: crosswalking ZIP data, finding districts for addresses, listing
+<p class=lead>Step-by-step guides for the common jobs: crosswalking ZIP data, finding districts for addresses, listing
 the ZIPs in a city, routing by territory, mapping results by precinct, and more. Each has the prompt to give your AI
 agent, the calls underneath, and a live example.</p>
-<ul class=guide-list>{cards}</ul>"""
-    css = "<style>.guide-list{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.guide-list li{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}</style>"
+<div class=list-group>{cards}</div>"""
+    css = ""
     ld = [c_ld, {"@type": "ItemList", "itemListElement": [
         {"@type": "ListItem", "position": i + 1, "url": f"{site.base_url()}/guides/{g.slug}", "name": g.title}
         for i, g in enumerate(GUIDES)]}]

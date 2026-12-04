@@ -190,14 +190,7 @@ def run(body: dict) -> dict:
     return describe(round(lat, 5), round(lon, 5))
 
 
-WIDGET_CSS = """<style>.lookup{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.lookup input{flex:1;min-width:220px;font:inherit;
-padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.lookup .btn{margin:0;border:0;cursor:pointer;font:inherit;font-weight:600}
-.sr{position:absolute;left:-9999px}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin:14px 0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.card span{display:block;color:var(--muted);font-size:13px}
-.card b{display:block;font-size:17px;margin-top:2px;overflow-wrap:anywhere}.card small{display:block;color:var(--muted);margin-top:4px}
-.try{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px;color:var(--muted);margin:2px 0 6px}
-.try button{font:inherit;font-size:13px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);
-color:var(--ink);cursor:pointer}.try button:hover{border-color:var(--accent)}</style>"""
+WIDGET_CSS = ""   # the widget uses Bootstrap classes only
 
 EXAMPLES = [("Willis Tower, Chicago", "233 S Wacker Dr, Chicago, IL 60606"),
             ("Seattle City Hall", "600 4th Ave, Seattle, WA 98104"),
@@ -207,15 +200,16 @@ EXAMPLES = [("Willis Tower, Chicago", "233 S Wacker Dr, Chicago, IL 60606"),
 def widget_html() -> str:
     """The address form, example buttons, results area and script. Used on /lookup and the home page. The address is
     POSTed in the body (never a URL), so it stays out of logs and history."""
-    tries = "".join(f'<button type=button data-addr="{E(addr)}">{E(label)}</button>' for label, addr in EXAMPLES)
-    return """<form id=f class=lookup autocomplete=on>
-  <label for=addr class=sr>Street address</label>
-  <input id=addr name=address type=text autocomplete="street-address" placeholder="233 S Wacker Dr, Chicago, IL 60606" maxlength=200 required>
-  <button class="btn primary" type=submit>Map it</button>
-  <button class="btn ghost" type=button id=geo>Use my location</button>
+    tries = " · ".join(f'<button type=button class="btn btn-link btn-sm p-0 align-baseline" data-addr="{E(addr)}">{E(label)}</button>'
+                       for label, addr in EXAMPLES)
+    return """<form id=f class="lookup row g-2" autocomplete=on>
+  <label for=addr class=visually-hidden>Street address</label>
+  <div class="col-12 col-md"><input id=addr class=form-control name=address type=text autocomplete="street-address" placeholder="233 S Wacker Dr, Chicago, IL 60606" maxlength=200 required></div>
+  <div class=col-auto><button class="btn btn-primary" type=submit>Map it</button></div>
+  <div class=col-auto><button class="btn btn-outline-secondary" type=button id=geo>Use my location</button></div>
 </form>
-<div class=try>Try: """ + tries + """</div>
-<div id=msg class=note role=status></div>
+<div class="try note mt-2">Try: """ + tries + """</div>
+<div id=msg class="note mt-2" role=status></div>
 <div id=out></div>
 <script>
 (() => {
@@ -231,9 +225,9 @@ def widget_html() -> str:
       if (!r.ok) { $('#msg').textContent = d.error || ('Error ' + r.status); return; }
       if (!d.matched_address && d.country === 'US') { location.href = `/demo?lat=${d.lat}&lon=${d.lon}`; return; }
       $('#msg').textContent = d.matched_address ? 'Matched: ' + d.matched_address : 'Your location';
-      $('#out').innerHTML = '<div class=cards>' + d.items.map(i => `<div class=card><span>${esc(i.label)}</span>
-        <b>${i.url ? `<a href="${esc(i.url)}"${i.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(i.name)}</a>` : esc(i.name)}</b>${i.detail ? `<small>${esc(i.detail)}</small>` : ''}</div>`).join('') + '</div>'
-        + `<p><a class="btn ghost" href="/demo?lat=${d.lat}&lon=${d.lon}">See it on the map</a></p>`;
+      $('#out').innerHTML = '<table class="table mt-3"><tbody>' + d.items.map(i => `<tr><th scope=row class="fw-normal text-body-secondary">${esc(i.label)}</th>
+        <td>${i.url ? `<a href="${esc(i.url)}"${i.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(i.name)}</a>` : esc(i.name)}${i.detail ? `<div class=note>${esc(i.detail)}</div>` : ''}</td></tr>`).join('') + '</tbody></table>'
+        + `<p><a class="btn btn-outline-secondary" href="/demo?lat=${d.lat}&lon=${d.lon}">See it on the map</a></p>`;
     } catch (e) { $('#msg').textContent = 'Couldn\\u2019t reach the server. Try again.'; }
     finally { busy = false; }
   }
@@ -261,7 +255,7 @@ def page_html() -> str:
     faq_html = "".join(f"<details><summary>{E(q)}</summary><p>{E(a)}</p></details>" for q, a in FAQ)
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Look up an address", None)])
     body = f"""{c_html}<h1>What city, county and districts am I in?</h1>
-<p class=answer>Type an address to see it on the map with its city, county, ZIP code, congressional district, state
+<p class=lead>Type an address to see it on the map with its city, county, ZIP code, congressional district, state
 senate and state house districts, voting precinct and who represents it, using the maps in force for the November 3,
 2026 election. Free, and your address isn't stored.</p>
 {widget_html()}
@@ -282,8 +276,7 @@ For your polling place, check your county election office.</p>
            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
            "description": "Find the city, county, ZIP code, congressional and state legislative districts and voting "
                           "precinct for any US address."}]
-    extra_css = WIDGET_CSS + """<style>details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;
-margin:8px 0}summary{cursor:pointer;font-weight:600}</style>"""
+    extra_css = WIDGET_CSS
     title = "What district am I in? Look up your city, county, districts and precinct by address"
     desc = ("Free address lookup: city, county, ZIP code, congressional district, state senate and state house districts "
             "and voting precinct for any US address, using the 2026 maps.")

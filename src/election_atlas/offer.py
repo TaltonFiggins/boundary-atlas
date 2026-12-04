@@ -152,25 +152,7 @@ def sample_city() -> tuple[str, str] | None:
     return _SAMPLE[key] or None
 
 
-CSS = """<style>
-ul.plain{padding-left:20px;margin:0}ul.plain li{margin:7px 0}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
-.card h3{margin:0 0 4px;font-size:16px}.card p{margin:0;color:var(--muted);font-size:15px}
-form.enq{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 18px 14px;display:grid;
-grid-template-columns:1fr 1fr;gap:12px 14px;max-width:720px}
-form.enq label{display:block;font-size:14px;font-weight:600}form.enq label.wide{grid-column:1/-1}
-form.enq input,form.enq select,form.enq textarea{display:block;width:100%;margin-top:5px;font:inherit;font-weight:400;
-color:var(--ink);background:#fff;border:1px solid #c9c6bc;border-radius:8px;padding:9px 11px}
-form.enq textarea{resize:vertical;min-height:110px}
-form.enq input:focus-visible,form.enq select:focus-visible,form.enq textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-form.enq .row{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-form.enq button{border:0;cursor:pointer;font:inherit;font-weight:600;margin:0}form.enq button[disabled]{opacity:.6;cursor:default}
-form.enq .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-#enq-msg{font-size:14px;color:var(--muted)}#enq-msg.bad{color:#a4281b}
-.sent{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:16px 18px;max-width:720px}
-@media(max-width:640px){form.enq,.cards{grid-template-columns:1fr}}
-</style>"""
+CSS = """<style>form.enq{max-width:720px}form.enq .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}</style>"""
 
 SCRIPT = """<script>
 (() => {
@@ -179,15 +161,15 @@ SCRIPT = """<script>
     e.preventDefault();
     if (!f.reportValidity()) return;
     const body = Object.fromEntries(new FormData(f));
-    btn.disabled = true; msg.className = ''; msg.textContent = 'Sending…';
+    btn.disabled = true; msg.className = 'note'; msg.textContent = 'Sending…';
     try {
       const r = await fetch('/api/enquiry', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
       const d = await r.json().catch(() => ({error: 'Server error (' + r.status + ').'}));
-      if (!r.ok) { msg.className = 'bad'; msg.textContent = d.error || ('Error ' + r.status); btn.disabled = false; return; }
-      const done = document.createElement('p'); done.className = 'sent'; done.setAttribute('role', 'status');
+      if (!r.ok) { msg.className = 'small text-danger'; msg.textContent = d.error || ('Error ' + r.status); btn.disabled = false; return; }
+      const done = document.createElement('p'); done.className = 'alert alert-success'; done.setAttribute('role', 'status');
       done.textContent = 'Sent. The reply will come to ' + body.email + '.';
       f.replaceWith(done);
-    } catch (err) { msg.className = 'bad'; msg.textContent = 'Couldn\\u2019t reach the server. Try again.'; btn.disabled = false; }
+    } catch (err) { msg.className = 'small text-danger'; msg.textContent = 'Couldn\\u2019t reach the server. Try again.'; btn.disabled = false; }
   });
 })();
 </script>"""
@@ -195,14 +177,14 @@ SCRIPT = """<script>
 
 def form_html() -> str:
     needs = "".join(f'<option value="{E(v)}">{E(label)}</option>' for v, label in NEEDS)
-    return f"""<form id=enq class=enq>
-<label>Name <input name=name required maxlength={FIELDS['name']} autocomplete=name></label>
-<label>Work email <input name=email type=email required maxlength={FIELDS['email']} autocomplete=email></label>
-<label>Company or organization <input name=org maxlength={FIELDS['org']} autocomplete=organization></label>
-<label>What you need <select name=need>{needs}</select></label>
-<label class=wide>What you're building <textarea name=message required maxlength={FIELDS['message']} rows=5></textarea></label>
+    return f"""<form id=enq class="enq row g-3">
+<div class=col-md-6><label class=form-label for=enq-name>Name</label><input id=enq-name class=form-control name=name required maxlength={FIELDS['name']} autocomplete=name></div>
+<div class=col-md-6><label class=form-label for=enq-email>Work email</label><input id=enq-email class=form-control name=email type=email required maxlength={FIELDS['email']} autocomplete=email></div>
+<div class=col-md-6><label class=form-label for=enq-org>Company or organization</label><input id=enq-org class=form-control name=org maxlength={FIELDS['org']} autocomplete=organization></div>
+<div class=col-md-6><label class=form-label for=enq-need>What you need</label><select id=enq-need class=form-select name=need>{needs}</select></div>
+<div class=col-12><label class=form-label for=enq-message>What you're building</label><textarea id=enq-message class=form-control name=message required maxlength={FIELDS['message']} rows=5></textarea></div>
 <label class=hp aria-hidden=true>Leave this empty <input name=website tabindex=-1 autocomplete=off></label>
-<div class=row><button class=btn type=submit>Send</button><span id=enq-msg role=status></span></div>
+<div class="col-12 d-flex align-items-center flex-wrap gap-3"><button class="btn btn-primary" type=submit>Send</button><span id=enq-msg class=note role=status></span></div>
 </form>"""
 
 
@@ -213,11 +195,11 @@ def page_html() -> str:
               f"districts for {c['counties']:,} counties across {c['states']} states, with the sitting member named for "
               f"{c['named']:,} of the {c['districts']:,} districts. Every map is an official GIS layer. If you're "
               "building a product that needs to know who represents an address locally, you can license it.")
-    facts = "".join(f"<div class=fact><b>{n:,}</b><span>{E(label)}</span></div>" for n, label in (
+    facts = pages.facts_html([(f"{n:,}", label) for n, label in (
         (c["cities"], "cities and towns"), (c["counties"], "counties"), (c["districts"], "districts"),
-        (c["named"], "districts with the member named")))
-    gets = "".join(f"<div class=card><h3>{E(t)}</h3><p>{E(d)}</p></div>" for t, d in GETS)
-    uses = "".join(f"<div class=card><h3>{E(t)}</h3><p>{E(d)}</p></div>" for t, d in USES)
+        (c["named"], "districts with the member named"))])
+    gets = "".join(f"<dt class=col-sm-4>{E(t)}</dt><dd class=col-sm-8>{E(d)}</dd>" for t, d in GETS)
+    uses = "".join(f"<dt class=col-sm-4>{E(t)}</dt><dd class=col-sm-8>{E(d)}</dd>" for t, d in USES)
     made = "".join(f"<li>{E(m)}</li>" for m in MADE)
     s = sample_city()
     sample = pages.local_districts_html(s[0], heading=f"A sample: {s[1]}") if s else ""
@@ -225,22 +207,22 @@ def page_html() -> str:
     c_html, c_ld = pages.crumbs([("Home", "/"), ("City council and county board districts", "/local-districts"),
                                  ("Data for your product", None)])
     body = f"""{c_html}<h1>City council and county board data for your product</h1>
-<p class=answer>{E(answer)}</p>
-<p><a class=btn href="#ask">Ask about the data</a><a class="btn ghost" href="/local-districts">See every city and county covered</a></p>
-<div class=facts>{facts}</div>
-<h2>What's in it</h2><div class=cards>{gets}</div>
+<p class=lead>{E(answer)}</p>
+<p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="#ask">Ask about the data</a><a class="btn btn-outline-secondary" href="/local-districts">See every city and county covered</a></p>
+{facts}
+<h2>What's in it</h2><dl class=row>{gets}</dl>
 {sample}
-<h2>How it's made</h2><ul class=plain>{made}</ul>
-<h2>What teams build with it</h2><div class=cards>{uses}</div>
+<h2>How it's made</h2><ul>{made}</ul>
+<h2>What teams build with it</h2><dl class=row>{uses}</dl>
 <h2>How to get it</h2>
-<ul class=plain>
+<ul>
 <li><b>Free, now:</b> the <a href="/lookup">address lookup</a> and the <a href="/#connect">MCP server</a>, with per-IP limits. Try them before you write.</li>
 <li><b>On request:</b> bulk files of every district and member, an API without the public limits, updates after each election, and cities or counties added for you.</li>
 <li>There is no price list yet. Say what you need and you'll get a price for that.</li>
 </ul>
 <h2 id=ask>Ask about the data</h2>
 {form_html()}
-<p class=note>What you send is stored so it can be answered, and used for nothing else. <a href="/privacy">Privacy</a>.{mail}</p>
+<p class="note mt-3">What you send is stored so it can be answered, and used for nothing else. <a href="/privacy">Privacy</a>.{mail}</p>
 {SCRIPT}"""
     title = "City council and county board district data for products | Boundary Atlas"
     desc = (f"License council districts, wards and county board districts for {c['cities']:,} US cities and towns and "
