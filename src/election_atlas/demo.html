@@ -613,7 +613,8 @@ async function lookup(params, label, attempt = 0) {
     (data.layers.precinct_in_zip?.features || []).forEach(f => { f.properties._color = colorOf[f.id]; });
     render(data); draw(data);
     const u = new URL(location.href);
-    u.search = new URLSearchParams('zip' in params ? {zip: params.zip} : {lat: (+data.point.lat).toFixed(6), lon: (+data.point.lon).toFixed(6)});
+    // window.__q is set only while Google's tag is on the page: then a looked-up point stays out of the address bar
+    u.search = new URLSearchParams('zip' in params ? {zip: params.zip} : window.__q !== undefined ? {} : {lat: (+data.point.lat).toFixed(6), lon: (+data.point.lon).toFixed(6)});
     history.replaceState(null, '', u);
   } catch (e) {
     msg('Couldn’t reach the server. Check your connection and try again.', 'err');
@@ -633,7 +634,7 @@ function submit(q) {
 }
 $('#f').onsubmit = (e) => { e.preventDefault(); submit($('#q').value); };
 document.querySelectorAll('#examples .chip').forEach(c => c.onclick = () => submit(c.dataset.q));
-const qs = new URLSearchParams(location.search);
+const qs = new URLSearchParams(window.__q ?? location.search);
 let handed = null;   // an address typed on the home page or /lookup, passed here without going through a URL
 try { handed = sessionStorage.getItem('ba:q'); sessionStorage.removeItem('ba:q'); } catch (e) {}
 if (handed) submit(handed);

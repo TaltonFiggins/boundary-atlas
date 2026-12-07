@@ -16,12 +16,17 @@ from election_atlas import ga, pages
 E = pages.E
 UPDATED = "December 7, 2026"
 NO_THIRD_PARTY = "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics."
-# shown instead, with the Google line under "Third parties", only while MCP events are copied to Google (ga.py)
-WITH_GOOGLE = "No cookies, no accounts, and no advertising or tracking scripts on the site's pages."
-GOOGLE = ("Google Analytics: each connection and tool call on the MCP server is also counted in Google Analytics. What "
-          "is sent is the tool's name, the client name the caller gives, and a random ID that changes every day. No IP "
-          "address is sent, and no tool arguments (IDs, coordinates, addresses). The site's pages load no Google script.")
 LAST = "Nothing is sold or shared with anyone else."
+# What replaces NO_THIRD_PARTY, and the line added under "Third parties", while Google is in use:
+# the page tag (pages.google_tag, GOOGLE_TAG_ID) and/or the server-sent MCP events (ga.py).
+MCP_ONLY = "No cookies, no accounts, and no advertising or tracking scripts on the site's pages."
+WITH_TAG = "No accounts and no advertising. The site's pages load Google Analytics, which sets cookies (see Third parties)."
+GOOGLE_TAG = ("Google Analytics on the site's pages: your browser loads Google's tag, which sets cookies and tells Google "
+              "which page you opened, the site you came from, and standard browser details; Google sees your IP address. "
+              "Addresses you type and points you look up are kept out of the page address, so they are not sent.")
+GOOGLE_MCP = ("Google Analytics for the MCP server: each connection and tool call is also counted in Google Analytics. "
+              "What is sent is the tool's name, the client name the caller gives, and a random ID that changes every "
+              "day. No IP address is sent, and no tool arguments (IDs, coordinates, addresses).")
 
 SECTIONS = [
     ("What is collected",
@@ -63,22 +68,26 @@ def page_html() -> str:
     email = os.environ.get("SUPPORT_EMAIL", "").strip()
     contact = (f'Questions or corrections: <a href="mailto:{E(email)}">{E(email)}</a>.' if email
                else "Questions or corrections: use the contact link on the home page.")
+    tag, mcp_events = bool(pages.google_tag_id()), ga.enabled()
+    google = ([GOOGLE_TAG] if tag else []) + ([GOOGLE_MCP] if mcp_events else [])
     parts = []
     for h, items in SECTIONS:
-        if ga.enabled():
-            items = [x for i in items for x in (([GOOGLE, i] if i == LAST else [WITH_GOOGLE if i == NO_THIRD_PARTY else i]))]
+        if google:
+            items = [x for i in items for x in ((google + [i]) if i == LAST else
+                                                [(WITH_TAG if tag else MCP_ONLY) if i == NO_THIRD_PARTY else i])]
         parts.append(f"<h2>{E(h)}</h2><ul>" + "".join(f"<li>{E(i)}</li>" for i in items) + "</ul>")
+    cookies = ("Its pages use Google Analytics, which sets cookies." if tag else "It sets no cookies.")
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Privacy", None)])
     body = f"""{c_html}<h1>Privacy policy</h1>
 <p class=lead>Boundary Atlas is free and needs no account. It counts usage per day to see what's useful, keeps no IP
-addresses, stores no addresses you look up, and sets no cookies.</p>
+addresses and stores no addresses you look up. {cookies}</p>
 {''.join(parts)}
 <h2>Contact</h2><p>{contact}</p>
 <p class=note>Last updated {E(UPDATED)}.</p>"""
     css = "<style>ul li{margin:6px 0}</style>"
     return pages.layout("Privacy policy | Boundary Atlas",
-                        "What the Boundary Atlas site and MCP server collect: daily counts only, no IP addresses, no "
-                        "stored lookups, no cookies.", "/privacy", css + body, [c_ld])
+                        "What the Boundary Atlas site and MCP server collect: daily counts, no IP addresses kept, no "
+                        "stored lookups." + ("" if tag else " No cookies."), "/privacy", css + body, [c_ld])
 
 
 def register(mcp) -> None:

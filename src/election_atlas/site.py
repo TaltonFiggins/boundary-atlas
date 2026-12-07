@@ -382,7 +382,7 @@ def home_html() -> str:
 <meta name="twitter:image" content="{e(base)}/og.jpg">
 <link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6efd'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script type="application/ld+json">{_ld(per_minute, per_day)}</script>
-{pages.head_css()}
+{pages.head_css()}{pages.google_tag()}
 </head>
 <body>
 {pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False), ("States", "/states", False), ("Connect", "#connect", False), ("FAQ", "#faq", False), ("llms.txt", "/llms.txt", False)])}

@@ -1415,7 +1415,8 @@ def test_mcp_events_go_to_google_analytics_only_when_configured(tracked, monkeyp
     s = analytics.summary()["google_analytics"]
     assert s == {"on": True, "sent": 3, "failed": 0, "dropped": 0, "last_error": ""}
     page = c.get("/privacy").text
-    assert "Google Analytics: each connection and tool call" in page and "no third-party analytics" not in page
+    assert "Google Analytics for the MCP server: each connection and tool call" in page
+    assert "no third-party analytics" not in page and "It sets no cookies." in page
 
     def boom(url, payload):
         raise OSError("down")
@@ -1424,3 +1425,38 @@ def test_mcp_events_go_to_google_analytics_only_when_configured(tracked, monkeyp
     ga.SENDER.flush()
     s = analytics.summary()["google_analytics"]
     assert s["failed"] == 1 and s["last_error"] == "OSError"
+
+
+def test_google_tag_is_on_pages_only_when_configured_and_keeps_lookups_out(client, monkeypatch):
+    from election_atlas import pages
+
+    def forget():                       # whole pages are kept in memory; the setting is read when one is built
+        for f in vars(pages).values():
+            if hasattr(f, "cache_clear"):
+                f.cache_clear()
+    paths = ("/", "/lookup", "/zip/07102", "/demo", "/privacy", "/local-officials-data")
+    monkeypatch.delenv("GOOGLE_TAG_ID", raising=False)
+    forget()
+    for path in paths:
+        assert "googletagmanager" not in client.get(path).text, path
+    assert "It sets no cookies." in client.get("/privacy").text
+    monkeypatch.setenv("GOOGLE_TAG_ID", "GTM-\"><script>")           # a malformed id is ignored, not printed
+    assert "googletagmanager" not in client.get("/").text
+    monkeypatch.setenv("GOOGLE_TAG_ID", "GTM-TEST123")
+    forget()
+    for path in paths:
+        page = client.get(path).text
+        assert page.count('src="https://www.googletagmanager.com/gtm.js?id=GTM-TEST123"') == 1, path
+        assert page.index("googletagmanager") < page.index("</head>"), path
+    # the map page moves a looked-up point out of its address before Google's tag loads, and stops writing it back
+    page = client.get("/demo").text
+    hide = "window.__q=location.search;if(/[?&](lat|lon|address)=/i.test(window.__q))history.replaceState(null,'',location.pathname);"
+    assert hide in page and page.index(hide) < page.index("googletagmanager")
+    assert "window.__q !== undefined ? {}" in page and "new URLSearchParams(window.__q ?? location.search)" in page
+    assert "window.__q=" not in client.get("/zip/07102").text
+    assert "googletagmanager" not in client.get("/welcome").text   # an API key is shown on that page
+    page = client.get("/privacy").text
+    assert "Its pages use Google Analytics, which sets cookies." in page and "Google sees your IP address" in page
+    assert "It sets no cookies." not in page and "no third-party analytics" not in page and "No cookies" not in page
+    monkeypatch.delenv("GOOGLE_TAG_ID")
+    forget()                            # leave no tagged pages behind for other tests

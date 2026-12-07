@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import html
 import json
+import os
 import re
 
 from starlette.requests import Request
@@ -126,6 +127,29 @@ pre{background:var(--bs-tertiary-bg);border:1px solid var(--bs-border-color);bor
 details{border-bottom:1px solid var(--bs-border-color);padding:.6rem 0}summary{font-weight:500}details p{margin:.5rem 0 0}"""
 
 
+def google_tag_id() -> str:
+    """The Google tag container (GTM-...) the site's pages load, from GOOGLE_TAG_ID; empty when unset or malformed."""
+    tid = os.environ.get("GOOGLE_TAG_ID", "").strip()
+    return tid if re.fullmatch(r"GTM-[A-Z0-9]{4,12}", tid) else ""
+
+
+def google_tag(hide_query: bool = False) -> str:
+    """Google's tag for a page head, or nothing when GOOGLE_TAG_ID is unset.
+
+    The tag sends Google the page's full address, and its own page_location override is ignored by this kind of tag
+    (checked Dec 2026). So a page whose address can hold a lookup (the map: ?lat=&lon=, ?address=) passes
+    hide_query: the query is moved into window.__q and out of the address bar before the tag loads, and the page
+    reads it from there. Keep privacy.py in step. Never put the tag on /welcome (an API key is shown) or /stats."""
+    tid = google_tag_id()
+    if not tid:
+        return ""
+    hide = ("<script>window.__q=location.search;if(/[?&](lat|lon|address)=/i.test(window.__q))"
+            "history.replaceState(null,'',location.pathname);</script>" if hide_query else "")
+    return (f'{hide}<script async src="https://www.googletagmanager.com/gtm.js?id={tid}"></script>'
+            "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}"
+            "gtag('js',new Date());</script>")
+
+
 def head_css() -> str:
     return f'<link rel=stylesheet href="{BOOTSTRAP}"><style>{CSS}</style>'
 
@@ -156,7 +180,7 @@ def layout(title: str, desc: str, path: str, body: str, ld: list[dict]) -> str:
 <meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(desc)}">
 <meta property="og:url" content="{E(url)}"><meta property="og:image" content="{E(base)}/og.jpg">
 <meta name="twitter:card" content="summary_large_image">{site.verification_meta()}
-<script type="application/ld+json">{ld_json}</script>{head_css()}</head>
+<script type="application/ld+json">{ld_json}</script>{head_css()}{google_tag()}</head>
 <body>{navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False), ("States", "/states", False), ("Add to your agent", "/#connect", False), ("llms.txt", "/llms.txt", False)])}
 <main class=container>{body}</main>
 <footer class="border-top mt-5 py-4 small text-body-secondary"><div class=container>Cities are Census places (2025 boundaries). ZIP codes are 2020 Census ZIP Code Tabulation Areas
