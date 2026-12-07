@@ -11,10 +11,17 @@ import os
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from election_atlas import pages
+from election_atlas import ga, pages
 
 E = pages.E
-UPDATED = "December 3, 2026"
+UPDATED = "December 7, 2026"
+NO_THIRD_PARTY = "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics."
+# shown instead, with the Google line under "Third parties", only while MCP events are copied to Google (ga.py)
+WITH_GOOGLE = "No cookies, no accounts, and no advertising or tracking scripts on the site's pages."
+GOOGLE = ("Google Analytics: each connection and tool call on the MCP server is also counted in Google Analytics. What "
+          "is sent is the tool's name, the client name the caller gives, and a random ID that changes every day. No IP "
+          "address is sent, and no tool arguments (IDs, coordinates, addresses). The site's pages load no Google script.")
+LAST = "Nothing is sold or shared with anyone else."
 
 SECTIONS = [
     ("What is collected",
@@ -22,7 +29,7 @@ SECTIONS = [
       "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, rate-limit hits and errors.",
       "A daily count of distinct visitors, made from a random salt that is held in memory and replaced every day, so "
       "visitors can't be linked from one day to the next.",
-      "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics.",
+      NO_THIRD_PARTY,
       "The form on the data-for-products page: if you send it, the name, email address, organization and message you "
       "type are stored so the message can be answered. It is the only place the site asks who you are."]),
     ("What is not stored",
@@ -39,7 +46,7 @@ SECTIONS = [
       "and Boundary Atlas never sees card details.",
       "Railway hosts the server. Its request logs record the requested path and status, with an internal proxy address "
       "instead of your IP.",
-      "Nothing is sold or shared with anyone else."]),
+      LAST]),
     ("Retention",
      ["Daily counts are kept so trends can be compared over time; they contain no personal data. Hosting request logs "
       "are kept for the hosting provider's standard log retention period. Download links for large GeoJSON sets expire "
@@ -58,6 +65,8 @@ def page_html() -> str:
                else "Questions or corrections: use the contact link on the home page.")
     parts = []
     for h, items in SECTIONS:
+        if ga.enabled():
+            items = [x for i in items for x in (([GOOGLE, i] if i == LAST else [WITH_GOOGLE if i == NO_THIRD_PARTY else i]))]
         parts.append(f"<h2>{E(h)}</h2><ul>" + "".join(f"<li>{E(i)}</li>" for i in items) + "</ul>")
     c_html, c_ld = pages.crumbs([("Home", "/"), ("Privacy", None)])
     body = f"""{c_html}<h1>Privacy policy</h1>

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 
 import pytest
 import shapely
@@ -1373,3 +1374,53 @@ def test_data_offer_form_is_limited_per_sender_and_per_day(tracked, monkeypatch)
         c.post("/api/enquiry", json=good)
     r = c.post("/api/enquiry", json=good)                                   # the sixth from one address today
     assert r.status_code == 429 and "per day" in r.json()["error"] and len(offer.recent()) == 4
+
+
+def test_mcp_events_go_to_google_analytics_only_when_configured(tracked, monkeypatch):
+    from election_atlas import ga
+    c, analytics = tracked
+    posts = []
+    monkeypatch.setattr(ga, "post", lambda url, payload: posts.append((url, payload)))
+    monkeypatch.setattr(ga, "SENDER", ga.Sender())
+    monkeypatch.setattr(ga, "SEND_EVERY", 3600)            # the test flushes by hand
+    h = {"accept": "application/json, text/event-stream", "user-agent": "claude-code/2.0"}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "2.0"}}}
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "locate_point", "arguments": {"lat": 40.735, "lon": -74.19}}}
+
+    c.post("/mcp", json=init, headers=h)                    # not configured: nothing is queued or sent
+    ga.SENDER.flush()
+    assert posts == [] and analytics.summary()["google_analytics"]["on"] is False
+    assert "no third-party analytics" in c.get("/privacy").text and "Google Analytics" not in c.get("/privacy").text
+
+    monkeypatch.setenv("GA_MEASUREMENT_ID", "G-TEST123")
+    monkeypatch.setenv("GA_API_SECRET", "shh")
+    c.post("/mcp", json=init, headers=h)
+    c.post("/mcp", json=call, headers=h)
+    c.post("/mcp", json={**call, "params": {"name": "bad<name>\n" + "x" * 300}}, headers=h)
+    c.get("/zip/07102", headers=BROWSER)                    # page views are not sent
+    ga.SENDER.flush()
+    assert len(posts) == 1                                  # one caller, one request
+    url, body = posts[0]
+    assert url == "https://www.google-analytics.com/mp/collect?measurement_id=G-TEST123&api_secret=shh"
+    assert re.fullmatch(r"\d+\.\d+", body["client_id"])
+    names = [(e["name"], e["params"].get("tool_name"), e["params"]["mcp_client"]) for e in body["events"]]
+    assert names[:2] == [("mcp_connect", None, "claude-code"), ("mcp_tool_call", "locate_point", "claude-code")]
+    assert names[2][1].startswith("badnamexxx") and len(names[2][1]) == 100
+    assert all(e["params"]["session_id"].isdigit() and e["params"]["engagement_time_msec"] == 1 for e in body["events"])
+    sent = json.dumps(posts)
+    for private in ("198.51.100.20", "40.735", "-74.19", "claude-code/2.0", "arguments"):
+        assert private not in sent, private
+    s = analytics.summary()["google_analytics"]
+    assert s == {"on": True, "sent": 3, "failed": 0, "dropped": 0, "last_error": ""}
+    page = c.get("/privacy").text
+    assert "Google Analytics: each connection and tool call" in page and "no third-party analytics" not in page
+
+    def boom(url, payload):
+        raise OSError("down")
+    monkeypatch.setattr(ga, "post", boom)                   # Google being down never reaches the caller
+    assert c.post("/mcp", json=call, headers=h).status_code == 200
+    ga.SENDER.flush()
+    s = analytics.summary()["google_analytics"]
+    assert s["failed"] == 1 and s["last_error"] == "OSError"

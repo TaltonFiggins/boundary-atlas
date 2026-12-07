@@ -45,6 +45,8 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from election_atlas import ga
+
 E = html.escape
 FLUSH_EVERY = 30   # seconds
 
@@ -157,11 +159,14 @@ class Collector:
             self.landed = set()
         return hmac.new(self.salt[1], f"{ip}|{ua}".encode(), hashlib.sha256).digest()[:8]
 
-    def unique(self, scope: str, ip: str, ua: str) -> None:
+    def unique(self, scope: str, ip: str, ua: str) -> bytes:
+        """Count this caller once today; returns today's anonymous id for them."""
         d = self.day()
         with self.lock:
-            self.uniques[(d, scope)].add(self._hash(d, ip, ua))
+            h = self._hash(d, ip, ua)
+            self.uniques[(d, scope)].add(h)
         self._start()
+        return h
 
     def landed_today(self, ip: str, ua: str, record: bool = False) -> bool:
         """Has this visitor already arrived from outside the site today? record=True notes that they just did."""
@@ -278,16 +283,22 @@ class Analytics:
                 msgs = json.loads(body or b"null")
             except ValueError:
                 msgs = None
+            anon = COLLECTOR.unique("mcp", ip, ua)
             for m in (msgs if isinstance(msgs, list) else [msgs] if isinstance(msgs, dict) else []):
                 method = str(m.get("method") or "response")
                 COLLECTOR.add("mcp", method)
                 params = m.get("params") or {}
+                if not isinstance(params, dict):
+                    params = {}
                 if method == "initialize":
                     ci = params.get("clientInfo") or {}
-                    COLLECTOR.add("client", mcp_client(ua, ci.get("name")))
+                    name = mcp_client(ua, ci.get("name") if isinstance(ci, dict) else None)
+                    COLLECTOR.add("client", name)
+                    ga.SENDER.event(anon, "mcp_connect", mcp_client=name)
                 elif method == "tools/call":
-                    COLLECTOR.add("tool", str(params.get("name") or "?"), mcp_client(ua))
-            COLLECTOR.unique("mcp", ip, ua)
+                    tool = str(params.get("name") or "?")
+                    COLLECTOR.add("tool", tool, mcp_client(ua))
+                    ga.SENDER.event(anon, "mcp_tool_call", tool_name=tool, mcp_client=mcp_client(ua))
             return
         group = page_group(path)
         if group is None or scope["method"] not in ("GET", "HEAD", "POST"):
@@ -365,6 +376,7 @@ def summary(days: int = 30) -> dict:
     return {"since": since, "days": days, "suspects_split_since": sep,
             "daily": [{"day": d, **daily[d]} for d in sorted(daily)],
             "ai_referrals": dict(collections.Counter(ai).most_common()),
+            "google_analytics": ga.SENDER.status(),   # since the server last started
             **{k: dict(v.most_common(25)) for k, v in by.items()}}
 
 
@@ -401,6 +413,11 @@ def stats_html(s: dict, enquiries: list[dict] | None = None) -> str:
     since = t.get("suspects_split_since")
     split = (f" Suspected automated traffic was only separated out from {E(since)}; earlier days' page views and visitors "
              "still include it." if since and any(r["day"] < since for r in t["daily"]) else "")
+    g = t.get("google_analytics") or {}
+    g_html = ("<p class=note>Google Analytics copy of MCP events: " + (
+        f"on. Since the server last started: {g.get('sent', 0):,} handed to Google, {g.get('failed', 0):,} failed"
+        f"{' (' + E(g['last_error']) + ')' if g.get('last_error') else ''}." if g.get("on")
+        else "off (GA_MEASUREMENT_ID and GA_API_SECRET are not both set).") + "</p>")
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
 <meta name=robots content=noindex><title>Boundary Atlas stats</title><style>
 body{{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f6f5f1;color:#1b1d22}}main{{max-width:1000px;margin:0 auto;padding:20px}}
@@ -410,6 +427,7 @@ th,td{{text-align:left;padding:7px 10px;border-top:1px solid #e3e1da}}.n{{text-a
 <h1>Boundary Atlas stats</h1><p class=note>Last {t['days']} days (since {E(t['since'])}, UTC). Page views and visitors are people
 (requests that look like a real browser); crawlers and browser-looking requests that are probably automated are counted
 separately. Unique counts are approximate (a daily hash, nothing stored about people).{split}</p>
+{g_html}
 {eq_html}
 <h2>By day</h2><table><tr><th>Day</th><th class=n>Page views</th><th class=n>Visitors</th><th class=n>Suspected automated</th><th class=n>Crawler hits</th>
 <th class=n>MCP requests</th><th class=n>Tool calls</th><th class=n>Agents</th></tr>{dd}</table>
