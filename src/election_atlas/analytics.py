@@ -16,6 +16,8 @@ tool      tool name                   client
 client    MCP client                  -
 api       lookup / demo / download / enquiry  -
 limited   what was rate-limited       -
+support   click                       -          (visitors who clicked a Support link, which opens the Stripe
+                                                  donation page; one per visitor per day)
 uniques   site | mcp                  -          (approximate unique visitors / agents)
 
 A page view counts as a person only if it carries what real browsers send (Accept-Language and Sec-Fetch-*
@@ -74,7 +76,8 @@ def page_group(path: str) -> str | None:
         return None
     for prefix, name in (("/zip/", "zip"), ("/city/", "city"), ("/state/", "state"), ("/congressional-district/", "district"),
                          ("/guides/", "guide"), ("/sitemap", "sitemap"), ("/v1/boundaries", "download"),
-                         ("/demo/api/", "api_demo"), ("/api/address", "api_lookup"), ("/api/enquiry", "api_enquiry")):
+                         ("/demo/api/", "api_demo"), ("/api/address", "api_lookup"), ("/api/enquiry", "api_enquiry"),
+                         ("/api/support-click", "support_click")):
         if path.startswith(prefix):
             return name
     return {"/": "home", "/lookup": "lookup", "/demo": "demo", "/guides": "guides", "/states": "states",
@@ -140,6 +143,7 @@ class Collector:
         self.uniques: dict[tuple[str, str], set] = collections.defaultdict(set)
         self.salt = (None, b"")
         self.landed: set = set()
+        self.once: set = set()
         self.thread: threading.Thread | None = None
 
     @staticmethod
@@ -157,6 +161,7 @@ class Collector:
             self.salt = (d, secrets.token_bytes(16))
             self.uniques = collections.defaultdict(set, {k: v for k, v in self.uniques.items() if k[0] == d})
             self.landed = set()
+            self.once = set()
         return hmac.new(self.salt[1], f"{ip}|{ua}".encode(), hashlib.sha256).digest()[:8]
 
     def unique(self, scope: str, ip: str, ua: str) -> bytes:
@@ -167,6 +172,16 @@ class Collector:
             self.uniques[(d, scope)].add(h)
         self._start()
         return h
+
+    def first_today(self, what: str, ip: str, ua: str) -> bool:
+        """True the first time today that this visitor does `what` (so a count can't be run up by repeating it)."""
+        d = self.day()
+        with self.lock:
+            k = (what, self._hash(d, ip, ua))
+            if k in self.once:
+                return False
+            self.once.add(k)
+            return True
 
     def landed_today(self, ip: str, ua: str, record: bool = False) -> bool:
         """Has this visitor already arrived from outside the site today? record=True notes that they just did."""
@@ -306,6 +321,10 @@ class Analytics:
         if status == 429:
             COLLECTOR.add("limited", group)
             return
+        if group == "support_click":   # the page pings this when a visitor clicks a Support link (which leaves for Stripe)
+            if scope["method"] == "POST" and not bot_name(ua) and COLLECTOR.first_today("support", ip, ua):
+                COLLECTOR.add("support", "click")   # one per visitor per day
+            return
         if group in ("api_lookup", "api_demo", "api_enquiry", "download"):
             COLLECTOR.add("api", group)
             return
@@ -371,6 +390,8 @@ def summary(days: int = 30) -> dict:
                 "limited": "rate_limited", "error": "errors"}.get(kind, kind)][key] += n
             if kind == "mcp":
                 daily[day]["mcp_requests"] += n
+            if kind == "support":
+                daily[day]["support_clicks"] += n
     ai = {k: v for k, v in by["referrers"].items() if k in set(AI_REFS.values())}
     sep = min(by.pop("_suspect_days", {}) or [None], default=None)   # first day suspects were split out
     return {"since": since, "days": days, "suspects_split_since": sep,
@@ -444,6 +465,7 @@ separately. Unique counts are approximate (a daily hash, nothing stored about pe
 <div>{table("MCP clients (connections)", t.get("mcp_clients", {}), "Client", "Connects")}</div>
 <div>{table("MCP methods", t.get("mcp_methods", {}), "Method", "Requests")}</div>
 <div>{table("API use", t.get("api", {}), "Endpoint", "Requests")}</div>
+<div>{table("Support link (counted from Dec 7, 2026)", t.get("support", {}), "What", "Count")}</div>
 <div>{table("Rate-limited", t.get("rate_limited", {}), "What", "Requests")}</div>
 <div>{table("Errors", t.get("errors", {}), "Page:status", "Requests")}</div></div>
 <p class=note>JSON: /stats.json (same login).</p></main></body></html>"""

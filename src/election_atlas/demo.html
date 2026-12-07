@@ -252,7 +252,10 @@ let showZip = true;
 const base = CTA.mcp_url;
 $('#mcpUrl').textContent = base;
 if (CTA.donate_url) {   // a support link only when the owner has set DONATE_URL
-  for (const a of [$('#donateTop'), $('#donate')]) { a.href = CTA.donate_url; a.hidden = false; }
+  for (const a of [$('#donateTop'), $('#donate')]) {
+    a.href = CTA.donate_url; a.hidden = false;
+    a.addEventListener('click', () => navigator.sendBeacon?.('/api/support-click'));   // counted, nothing about the visitor
+  }
   $('#supportBox').hidden = false;
 }
 const SNIPS = {

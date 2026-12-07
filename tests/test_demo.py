@@ -1463,3 +1463,21 @@ def test_google_tag_is_on_pages_only_when_configured_and_keeps_lookups_out(clien
     assert "It sets no cookies." not in page and "no third-party analytics" not in page and "No cookies" not in page
     monkeypatch.delenv("GOOGLE_TAG_ID")
     forget()                            # leave no tagged pages behind for other tests
+
+
+def test_support_link_clicks_are_counted_for_people_only(tracked, monkeypatch):
+    c, analytics = tracked
+    monkeypatch.setenv("DONATE_URL", "https://donate.stripe.com/test_123")
+    home = c.get("/", headers=BROWSER).text
+    assert ('href="https://donate.stripe.com/test_123" target=_blank rel=noopener '
+            "onclick=\"navigator.sendBeacon&amp;&amp;navigator.sendBeacon('/api/support-click')\">Support it</a>") in home
+    assert "navigator.sendBeacon?.('/api/support-click')" in c.get("/demo", headers=BROWSER).text
+    analytics.COLLECTOR.once.clear()
+    assert c.post("/api/support-click", headers=BROWSER).status_code == 204
+    assert c.post("/api/support-click", headers=BROWSER).status_code == 204          # the same visitor again: not counted
+    c.post("/api/support-click", headers={**BROWSER, "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140"})
+    c.post("/api/support-click", headers={"user-agent": "python-requests/2.32"})      # a script, not a click
+    c.get("/api/support-click", headers=BROWSER)                                        # a crawler following the path
+    s = analytics.summary()
+    assert s["support"] == {"click": 2} and s["daily"][-1]["support_clicks"] == 2
+    assert s["pages"] == {"home": 1, "demo": 1}                                         # clicks are not page views

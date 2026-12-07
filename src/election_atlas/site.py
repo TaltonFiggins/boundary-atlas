@@ -27,6 +27,7 @@ TOOLS = ("search_geographies", "lookup_address", "get_geography", "list_children
          "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary")
 REPO = "https://github.com/TaltonFiggins/boundary-atlas"
 BOOTSTRAP_PATH = "/assets/bootstrap-5.3.3.min.css"   # pages.BOOTSTRAP links it
+SUPPORT_CLICK_PATH = "/api/support-click"   # pinged when a visitor clicks a Support link; analytics.py counts it
 
 # What people ask an assistant, answered from what the atlas actually holds. Shown on the page and as FAQPage JSON-LD.
 FAQ = [
@@ -354,7 +355,8 @@ def home_html() -> str:
         f'<li><a href="/state/{r.lower()}">{e(v["name"])}</a></li>'
         for r, v in sorted(pages.states().items(), key=lambda kv: kv[1]["name"])) + "</ul>"
     donate = os.environ.get("DONATE_URL", "")
-    support = (f'<a class="btn btn-outline-secondary" href="{e(donate)}" target=_blank rel=noopener>Support it</a>' if donate else "")
+    support = (f'<a class="btn btn-outline-secondary" href="{e(donate)}" target=_blank rel=noopener '
+               f'onclick="navigator.sendBeacon&amp;&amp;navigator.sendBeacon(\'{SUPPORT_CLICK_PATH}\')">Support it</a>' if donate else "")
     title = "Boundary Atlas: MCP server for US cities, ZIP codes, counties, districts and precincts"
     desc = ("Give your AI agent US and Canadian boundaries: cities, ZIP codes, counties, congressional and state "
             "legislative districts (2026 maps) and precincts. Point lookups, ZIP crosswalks and GeoJSON. No key needed.")
@@ -527,6 +529,10 @@ def register(mcp) -> None:
         if not key:
             return PlainTextResponse("", status_code=404)
         return PlainTextResponse(key, headers=cache)
+
+    @mcp.custom_route(SUPPORT_CLICK_PATH, methods=["POST"])
+    async def support_click(request: Request) -> Response:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})   # the count happens in analytics.py
 
     @mcp.custom_route(BOOTSTRAP_PATH, methods=["GET"])
     async def bootstrap_css(request: Request) -> Response:

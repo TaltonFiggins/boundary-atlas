@@ -33,7 +33,7 @@ GOOGLE_MCP = ("Google Analytics for the MCP server: each connection and tool cal
 SECTIONS = [
     ("What is collected",
      ["Counts, per day: page views by page type, MCP requests, which tools were called, the client name an MCP client "
-      "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, rate-limit hits and errors.",
+      "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, clicks on the Support link, rate-limit hits and errors.",
       "A daily count of distinct visitors, made from a random salt that is held in memory and replaced every day, so "
       "visitors can't be linked from one day to the next.",
       NO_THIRD_PARTY,
