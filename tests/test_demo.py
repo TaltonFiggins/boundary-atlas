@@ -1454,6 +1454,9 @@ def test_google_tag_is_on_pages_only_when_configured_and_keeps_lookups_out(clien
     assert hide in page and page.index(hide) < page.index("googletagmanager")
     assert "window.__q !== undefined ? {}" in page and "new URLSearchParams(window.__q ?? location.search)" in page
     assert "window.__q=" not in client.get("/zip/07102").text
+    # a finished lookup is reported to Google by kind only (the call does nothing when the tag is off)
+    for path in ("/demo", "/lookup", "/"):
+        assert "window.gtag?.('event', 'lookup_done', {lookup_type: " in client.get(path).text, path
     assert "googletagmanager" not in client.get("/welcome").text   # an API key is shown on that page
     page = client.get("/privacy").text
     assert "Its pages use Google Analytics, which sets cookies." in page and "Google sees your IP address" in page

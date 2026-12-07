@@ -23,7 +23,9 @@ MCP_ONLY = "No cookies, no accounts, and no advertising or tracking scripts on t
 WITH_TAG = "No accounts and no advertising. The site's pages load Google Analytics, which sets cookies (see Third parties)."
 GOOGLE_TAG = ("Google Analytics on the site's pages: your browser loads Google's tag, which sets cookies and tells Google "
               "which page you opened, the site you came from, and standard browser details; Google sees your IP address. "
-              "Addresses you type and points you look up are kept out of the page address, so they are not sent.")
+              "Addresses you type and points you look up are kept out of the page address, so they are not sent; "
+              "when a lookup finishes, Google is told only that one happened and whether it was a ZIP code, an address "
+              "or a point.")
 GOOGLE_MCP = ("Google Analytics for the MCP server: each connection and tool call is also counted in Google Analytics. "
               "What is sent is the tool's name, the client name the caller gives, and a random ID that changes every "
               "day. No IP address is sent, and no tool arguments (IDs, coordinates, addresses).")

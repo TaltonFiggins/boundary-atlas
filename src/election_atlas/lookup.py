@@ -225,6 +225,8 @@ def widget_html() -> str:
       if (!r.ok) { $('#msg').textContent = d.error || ('Error ' + r.status); return; }
       if (!d.matched_address && d.country === 'US') { location.href = `/demo?lat=${d.lat}&lon=${d.lon}`; return; }
       $('#msg').textContent = d.matched_address ? 'Matched: ' + d.matched_address : 'Your location';
+      // with Google's tag on the page: count a finished lookup; only its kind is sent, never the address or point
+      window.gtag?.('event', 'lookup_done', {lookup_type: 'address' in body ? 'address' : 'point'});
       $('#out').innerHTML = '<table class="table mt-3"><tbody>' + d.items.map(i => `<tr><th scope=row class="fw-normal text-body-secondary">${esc(i.label)}</th>
         <td>${i.url ? `<a href="${esc(i.url)}"${i.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(i.name)}</a>` : esc(i.name)}${i.detail ? `<div class=note>${esc(i.detail)}</div>` : ''}</td></tr>`).join('') + '</tbody></table>'
         + `<p><a class="btn btn-outline-secondary" href="/demo?lat=${d.lat}&lon=${d.lon}">See it on the map</a></p>`;
