@@ -967,6 +967,24 @@ def test_analytics_counts_pages_referrers_bots_and_mcp(tracked):
     assert s["daily"][-1]["uniques_site"] == 1 and s["daily"][-1]["uniques_mcp"] == 1
 
 
+def test_analytics_splits_the_signs_of_real_use_by_day(tracked):
+    c, analytics = tracked
+    c.get("/", headers={**BROWSER, "referer": "https://www.google.com/search?q=x"})
+    c.get("/zip/07102", headers={**BROWSER, "referer": "https://chatgpt.com/"})
+    c.get("/local-officials-data", headers={**BROWSER, "referer": "https://www.bing.com/"})
+    c.get("/zip/07102", headers={"user-agent": "Mozilla/5.0 AppleWebKit/537.36; compatible; ChatGPT-User/1.0"})
+    c.get("/zip/07102", headers={"user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2)"})        # a crawl, not a fetch for someone
+    c.get("/api/address?address=x", headers=BROWSER)
+    for agent in ("Cursor/1.0", "Cursor/1.0", "some-probe/0.1"):
+        c.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "locate_point", "arguments": {"lat": 40.735, "lon": -74.19}}},
+            headers={"accept": "application/json, text/event-stream", "user-agent": agent})
+    day = analytics.summary()["daily"][-1]
+    assert (day["google_visits"], day["ai_link_visits"], day["data_page_views"]) == (1, 1, 1)
+    assert day["assistant_fetches"] == 1 and day["lookups"] == 1
+    assert day["tool_calls"] == 3 and day["tool_callers"] == {"Cursor": 2, "some-probe": 1}
+
+
 def test_analytics_separates_suspected_automation_from_people(tracked):
     c, analytics = tracked
     ua = {"user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130"}   # a browser UA, nothing else

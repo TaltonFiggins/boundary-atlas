@@ -365,11 +365,19 @@ def summary(days: int = 30) -> dict:
         conn.close()
     by = collections.defaultdict(collections.Counter)
     daily = collections.defaultdict(lambda: collections.Counter())
+    callers = collections.defaultdict(collections.Counter)   # tool calls by day and by program
+    ai_names = set(AI_REFS.values())
     for day, kind, key, sub, n in rows:
         if kind == "view":
             by["pages"][key] += n
             by["referrers"][sub] += n
             daily[day]["views"] += n
+            if sub == "Google":
+                daily[day]["google_visits"] += n
+            elif sub in ai_names:
+                daily[day]["ai_link_visits"] += n
+            if key == "data-offer":
+                daily[day]["data_page_views"] += n
         elif kind == "suspect":
             by["suspect_pages"][key] += n
             by["suspect_reasons"][sub] += n
@@ -379,10 +387,13 @@ def summary(days: int = 30) -> dict:
             by["bots"][key] += n
             by["bot_pages"][f"{key} → {sub}"] += n
             daily[day]["bot"] += n
+            if key.endswith("-User"):   # an assistant reading a page to answer someone, not a crawl
+                daily[day]["assistant_fetches"] += n
         elif kind == "tool":
             by["tools"][key] += n
             by["tool_clients"][sub] += n
             daily[day]["tool_calls"] += n
+            callers[day][sub] += n
         elif kind == "uniques":
             daily[day][f"uniques_{key}"] = max(daily[day][f"uniques_{key}"], n)
         else:
@@ -392,10 +403,13 @@ def summary(days: int = 30) -> dict:
                 daily[day]["mcp_requests"] += n
             if kind == "support":
                 daily[day]["support_clicks"] += n
-    ai = {k: v for k, v in by["referrers"].items() if k in set(AI_REFS.values())}
+            if kind == "api" and key in ("api_demo", "api_lookup"):
+                daily[day]["lookups"] += n
+    ai = {k: v for k, v in by["referrers"].items() if k in ai_names}
     sep = min(by.pop("_suspect_days", {}) or [None], default=None)   # first day suspects were split out
     return {"since": since, "days": days, "suspects_split_since": sep,
-            "daily": [{"day": d, **daily[d]} for d in sorted(daily)],
+            "daily": [{"day": d, **daily[d], **({"tool_callers": dict(callers[d].most_common(40))} if d in callers else {})}
+                      for d in sorted(daily)],
             "ai_referrals": dict(collections.Counter(ai).most_common()),
             "google_analytics": ga.SENDER.status(),   # since the server last started
             **{k: dict(v.most_common(25)) for k, v in by.items()}}
