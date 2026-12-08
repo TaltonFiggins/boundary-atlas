@@ -985,6 +985,22 @@ def test_analytics_splits_the_signs_of_real_use_by_day(tracked):
     assert day["tool_calls"] == 3 and day["tool_callers"] == {"Cursor": 2, "some-probe": 1}
 
 
+def test_links_from_the_sites_other_addresses_are_not_referrals(tracked, monkeypatch):
+    c, analytics = tracked
+    old = {**BROWSER, "referer": "https://atlas-old.up.railway.app/zip/07102"}
+    c.get("/", headers={**BROWSER, "referer": "https://example.org/post"})
+    c.get("/zip/07102", headers=old)                       # before the old address is named: counted as another site
+    s = analytics.summary()
+    assert s["referrers"] == {"other site": 2} and s["referrer_hosts"] == {"example.org": 1, "atlas-old.up.railway.app": 1}
+    monkeypatch.setenv("OWN_HOSTS", "atlas-old.up.railway.app, www.second.example")
+    s = analytics.summary()                                # the days already counted are put right too
+    assert s["referrers"] == {"other site": 1, "internal": 1} and s["referrer_hosts"] == {"example.org": 1}
+    c.get("/zip/07102", headers=old)
+    c.get("/zip/07102", headers={**BROWSER, "referer": "https://second.example/x"})
+    s = analytics.summary()
+    assert s["referrers"] == {"other site": 1, "internal": 3} and s["referrer_hosts"] == {"example.org": 1}
+
+
 def test_analytics_separates_suspected_automation_from_people(tracked):
     c, analytics = tracked
     ua = {"user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130"}   # a browser UA, nothing else

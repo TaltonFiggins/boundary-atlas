@@ -107,6 +107,15 @@ def suspect_reason(h: dict, method: str) -> str | None:
     return None
 
 
+def own_hosts(request_host: str = "") -> set[str]:
+    """Hostnames that are this site: the one asked for, CANONICAL_HOST, PUBLIC_URL's, and any in OWN_HOSTS (comma
+    separated; e.g. the host's default address that now redirects here). A link from one of them is not a referral."""
+    named = [request_host.split(":")[0], os.environ.get("CANONICAL_HOST") or "",
+             urllib.parse.urlsplit(os.environ.get("PUBLIC_URL", "")).hostname or "",
+             *(os.environ.get("OWN_HOSTS") or "").split(",")]
+    return {h.strip().lower().removeprefix("www.") for h in named if h.strip()}
+
+
 def referrer_class(referer: str, query: str, own_hosts: set[str]) -> tuple[str, str | None]:
     """(class, host): AI assistants and search engines by name; 'internal' for our own pages; else the host."""
     utm = urllib.parse.parse_qs(query).get("utm_source", [""])[0].lower()
@@ -335,9 +344,7 @@ class Analytics:
         if status >= 400:
             COLLECTOR.add("error", f"{group}:{status}")
             return
-        own = {(h.get("host") or "").split(":")[0].lower().removeprefix("www."),
-               (os.environ.get("CANONICAL_HOST") or "").lower(),
-               (urllib.parse.urlsplit(os.environ.get("PUBLIC_URL", "")).hostname or "").lower()}
+        own = own_hosts(h.get("host") or "")
         ref, host = referrer_class(h.get("referer", ""), scope.get("query_string", b"").decode("latin-1"), own)
         reason = suspect_reason(h, scope["method"])
         if reason is None and ref == "internal" and not COLLECTOR.landed_today(ip, ua):
@@ -405,6 +412,12 @@ def summary(days: int = 30) -> dict:
                 daily[day]["support_clicks"] += n
             if kind == "api" and key in ("api_demo", "api_lookup"):
                 daily[day]["lookups"] += n
+    for host in own_hosts() & set(by.get("referrer_hosts") or ()):   # days counted before OWN_HOSTS named this host
+        n = by["referrer_hosts"].pop(host)
+        by["referrers"]["other site"] -= n
+        by["referrers"]["internal"] += n
+        if by["referrers"]["other site"] <= 0:
+            del by["referrers"]["other site"]
     ai = {k: v for k, v in by["referrers"].items() if k in ai_names}
     sep = min(by.pop("_suspect_days", {}) or [None], default=None)   # first day suspects were split out
     return {"since": since, "days": days, "suspects_split_since": sep,

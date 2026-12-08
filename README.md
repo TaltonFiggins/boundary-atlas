@@ -224,6 +224,8 @@ image). Variables:
 - `ATLAS_URL_SECRET` (`openssl rand -hex 32`, the same on every instance)
 - `CANONICAL_HOST` (optional): pages redirect to this host, while `/mcp`, downloads and APIs keep answering on any
   host
+- `OWN_HOSTS` (optional): other addresses of this site, comma separated, such as the host's default address. The
+  visit counts treat links from them as moves inside the site, not as referrals
 - `DONATE_URL` (optional): the Support button's link
 - `DEMO_TRUST_PROXY`: the header your edge sets with the visitor's address (see the demo section above)
 
