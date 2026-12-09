@@ -151,6 +151,7 @@ h3.big { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   <div class="brand"><a href="/" style="color:inherit;text-decoration:none">Boundary Atlas</a><span>US and Canadian boundaries for AI agents</span></div>
   <div class="spacer"></div>
   <a class="btn ghost" id="donateTop" href="#" hidden target="_blank" rel="noopener">Support</a>
+  <button class="btn ghost" id="fbTop" type="button" data-fb-open>Feedback</button>
   <a class="btn primary" href="#get">Add to your agent (free)</a>
 </header>
 <main>
@@ -617,6 +618,7 @@ async function lookup(params, label, attempt = 0) {
     render(data); draw(data);
     // With Google's tag on the page: count a finished lookup. Only its kind is sent, never the ZIP, address or point.
     window.gtag?.('event', 'lookup_done', {lookup_type: 'zip' in params ? 'zip' : 'address' in params ? 'address' : 'point'});
+    document.dispatchEvent(new Event('ba:lookup'));   // the feedback question may follow (feedback.py)
     const u = new URL(location.href);
     // window.__q is set only while Google's tag is on the page: then a looked-up point stays out of the address bar
     u.search = new URLSearchParams('zip' in params ? {zip: params.zip} : window.__q !== undefined ? {} : {lat: (+data.point.lat).toFixed(6), lon: (+data.point.lon).toFixed(6)});
@@ -648,5 +650,6 @@ else if (qs.get('address')) submit(qs.get('address'));
 else if (qs.get('lat') && qs.get('lon')) lookup({lat: qs.get('lat'), lon: qs.get('lon')}, `${qs.get('lat')}, ${qs.get('lon')}`);
 })();
 </script>
+__FEEDBACK__
 </body>
 </html>

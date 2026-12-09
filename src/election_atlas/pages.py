@@ -24,7 +24,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from election_atlas import site
+from election_atlas import feedback, site
 from election_atlas.db import MUNICIPAL_TOWNSHIP_STATES  # noqa: F401  (re-exported for lookup)
 
 E = html.escape
@@ -188,7 +188,7 @@ def layout(title: str, desc: str, path: str, body: str, ld: list[dict]) -> str:
 of 2020 Census population. Sources: U.S. Census Bureau (public domain), state and county election offices. Boundary
 Atlas is a free MCP server: add
 <code>{E(base)}/mcp</code> to your AI agent. · <a href="/">Home</a> · <a href="/states">All states</a> ·
-<a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/local-officials-data">Data for products</a> · <a href="/privacy">Privacy</a> · <a href="/llms-full.txt">Agent guide</a></div></footer></body></html>"""
+<a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/local-officials-data">Data for products</a> · <a href="/privacy">Privacy</a> · <a href="/llms-full.txt">Agent guide</a></div></footer>{feedback.widget_html()}</body></html>"""
 
 
 PARTY = {"Democrat": "D", "Republican": "R", "Independent": "I", "Libertarian": "L"}

@@ -558,9 +558,10 @@ def register(mcp) -> None:
         page = resources.files("election_atlas").joinpath("demo.html").read_text()
         cta = _cta()
         page = page.replace("__CTA_JSON__", json.dumps(cta).replace("<", "\\u003c").replace(">", "\\u003e"))
-        from election_atlas import pages
+        from election_atlas import feedback, pages
         # first in the head, so a looked-up point is out of the address before anything else can read it
         page = page.replace("<head>", "<head>" + pages.google_tag(hide_query=True), 1)
+        page = page.replace("__FEEDBACK__", feedback.widget_html(bootstrap=False, button=False))
         return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
     @mcp.custom_route("/demo/api/lookup", methods=["GET", "POST"])

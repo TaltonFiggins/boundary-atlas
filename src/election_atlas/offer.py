@@ -2,9 +2,9 @@
 
 The page states what is on file (live counts), how it is made and how to get it, and ends in a short form. The form
 POSTs JSON to /api/enquiry. What is typed is stored in the `enquiries` table of the analytics database and shown on
-/stats behind STATS_KEY; it is the only personal data the site keeps (see privacy.py). The sender's IP address is used
-in memory for the per-IP limit (ENQUIRIES_PER_MINUTE, ENQUIRIES_PER_DAY) and never stored. A filled honeypot field is
-answered as sent and dropped.
+/stats behind STATS_KEY; with the feedback box (feedback.py) it is the only personal data the site keeps (see
+privacy.py). The sender's IP address is used in memory for the per-IP limit (ENQUIRIES_PER_MINUTE,
+ENQUIRIES_PER_DAY) and never stored. A filled honeypot field is answered as sent and dropped.
 """
 
 from __future__ import annotations

@@ -1405,6 +1405,72 @@ def test_data_offer_page_and_form(tracked, monkeypatch):
     assert "Messages from the data page" in page and "mailto:ada@example.org" in page and "&lt;script&gt;" not in page
 
 
+def test_feedback_popup_is_on_every_page_and_stores_what_is_sent(tracked, monkeypatch):
+    c, analytics = tracked
+    from election_atlas import feedback
+    monkeypatch.setattr(feedback, "LIMITER", None)
+    monkeypatch.setenv("FEEDBACK_PER_MINUTE", "50")
+    monkeypatch.setenv("FEEDBACK_PER_DAY", "50")
+    for path in ("/", "/lookup", "/zip/07102", "/privacy", "/local-officials-data"):
+        t = c.get(path, headers=BROWSER).text
+        assert t.count("id=fb-dialog") == 1 and "data-fb-open>Feedback</button>" in t and "/api/feedback" in t, path
+        assert ".fb .form-control" not in t, path                             # Bootstrap styles the controls here
+    t = c.get("/demo", headers=BROWSER).text                                 # the map has its own button and no Bootstrap
+    assert t.count("id=fb-dialog") == 1 and 'id="fbTop"' in t and "fb-btn btn" not in t and ".fb .form-control" in t
+    assert "__FEEDBACK__" not in t and "new Event('ba:lookup')" in t
+    assert "new Event('ba:lookup')" in c.get("/lookup").text
+    assert "feedback box" in c.get("/privacy").text
+
+    good = {"message": " The ward map for my town is missing.\nCan you add it? ", "email": " ada@example.org ",
+            "page": "/zip/07102", "helpful": "no", "website": ""}
+    assert c.post("/api/feedback", json={**good, "email": "nope"}, headers=BROWSER).status_code == 400
+    assert c.post("/api/feedback", json={"message": " "}, headers=BROWSER).json()["error"].startswith("Write a message")
+    assert c.post("/api/feedback", json={**good, "message": "x" * 4001}, headers=BROWSER).status_code == 400
+    assert c.post("/api/feedback", content=b"not json", headers=BROWSER).status_code == 400
+    assert c.post("/api/feedback", json={**good, "website": "http://spam.example"}, headers=BROWSER).json() == {"ok": True}
+    assert c.post("/api/feedback", json=good, headers={"user-agent": "Googlebot/2.1"}).json() == {"ok": True}   # dropped
+    assert feedback.recent() == []
+    assert c.post("/api/feedback", json=good, headers=BROWSER).json() == {"ok": True}
+    assert c.post("/api/feedback", json={"message": "Thanks", "page": "https://evil.example/<script>", "helpful": "maybe"},
+                  headers=BROWSER).json() == {"ok": True}
+    got = feedback.recent()
+    assert got[1] == {"at": got[1]["at"], "page": "/zip/07102", "helpful": "no", "email": "ada@example.org",
+                      "message": "The ward map for my town is missing.\nCan you add it?"}
+    assert got[0]["page"] == "" and got[0]["helpful"] == "" and got[0]["email"] == ""
+
+    # a Yes or No on its own is counted once per visitor per day and stores nothing
+    for answer in ("yes", "yes", "no"):
+        assert c.post("/api/feedback", json={"helpful": answer, "page": "/demo"}, headers=BROWSER).json() == {"ok": True}
+    assert c.post("/api/feedback", json={"helpful": "no"}, headers={**BROWSER, "user-agent": "Mozilla/5.0 other"}).json() == {"ok": True}
+    assert len(feedback.recent()) == 2
+    s = analytics.summary()
+    assert s["feedback"] == {"message": 2, "yes": 1, "no": 1} and "api_feedback" not in s.get("api", {})
+    day = s["daily"][-1]
+    assert (day["feedback_message"], day["feedback_yes"], day["feedback_no"]) == (2, 1, 1)
+    monkeypatch.setenv("STATS_KEY", "k")
+    import base64
+    auth = {"authorization": "Basic " + base64.b64encode(b"stats:k").decode()}
+    assert c.get("/stats.json", headers=auth).json()["feedback_messages"][1]["email"] == "ada@example.org"
+    page = c.get("/stats", headers=auth).text
+    assert "Feedback from the pop-up" in page and "mailto:ada@example.org" in page and "id=fb-dialog" not in page
+
+
+def test_feedback_is_limited_per_sender_and_per_day(tracked, monkeypatch):
+    c, _ = tracked
+    from election_atlas import feedback
+    monkeypatch.setattr(feedback, "LIMITER", None)
+    monkeypatch.setenv("FEEDBACK_PER_MINUTE", "50")
+    monkeypatch.setenv("FEEDBACK_PER_DAY", "3")
+    monkeypatch.setattr(feedback, "MAX_PER_DAY_ALL", 1)
+    assert c.post("/api/feedback", json={"message": "One"}, headers=BROWSER).status_code == 200
+    r = c.post("/api/feedback", json={"message": "Two"}, headers=BROWSER)      # the cap across everyone
+    assert r.status_code == 429 and "tomorrow" in r.json()["error"] and len(feedback.recent()) == 1
+    monkeypatch.setattr(feedback, "MAX_PER_DAY_ALL", 300)
+    assert c.post("/api/feedback", json={"message": "Three"}, headers=BROWSER).status_code == 200
+    r = c.post("/api/feedback", json={"message": "Four"}, headers=BROWSER)     # the fourth from one address today
+    assert r.status_code == 429 and "per day" in r.json()["error"] and len(feedback.recent()) == 2
+
+
 def test_data_offer_form_is_limited_per_sender_and_per_day(tracked, monkeypatch):
     c, _ = tracked
     from election_atlas import offer

@@ -349,7 +349,7 @@ def home_html() -> str:
     tools = "".join(f"<tr><th scope=row class=text-nowrap><code>{e(n)}</code></th><td>{e(_tool_doc(n))}</td></tr>" for n in TOOLS)
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a.format(mcp=mcp, per_minute=per_minute, per_day=f'{per_day:,}'))}</p></details>"
                   for q, a in FAQ)
-    from election_atlas import lookup, pages
+    from election_atlas import feedback, lookup, pages
     lookup_widget = lookup.WIDGET_CSS + lookup.widget_html()
     states_links = "<ul class=grid-links>" + "".join(
         f'<li><a href="/state/{r.lower()}">{e(v["name"])}</a></li>'
@@ -460,6 +460,7 @@ def home_html() -> str:
   ZIP codes are Census ZIP Code Tabulation Areas, which approximate USPS ZIP Codes.
   · <a href="/demo">Map</a> · <a href="/local-districts">Council districts</a> · <a href="/local-officials-data">Data for products</a> · <a href="/guides">Guides</a> · <a href="/compare">Compare</a> · <a href="/privacy">Privacy</a> · <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a> · <a href="{REPO}">GitHub</a>
 </div></footer>
+{feedback.widget_html()}
 </body>
 </html>"""
 

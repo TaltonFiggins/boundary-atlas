@@ -1,6 +1,7 @@
 """/privacy: what the hosted site and MCP server collect (directory listings need a privacy policy URL).
 
-Keep this in step with analytics.py, demo.py (client_ip, geocode), lookup.py and offer.py (the stored form).
+Keep this in step with analytics.py, demo.py (client_ip, geocode), lookup.py, offer.py (the stored form) and
+feedback.py (the feedback box).
 SUPPORT_EMAIL, when set, is the contact address; otherwise the page points to the contact link only.
 """
 
@@ -14,7 +15,7 @@ from starlette.responses import HTMLResponse, Response
 from election_atlas import ga, pages
 
 E = pages.E
-UPDATED = "December 7, 2026"
+UPDATED = "December 9, 2026"
 NO_THIRD_PARTY = "No cookies, no accounts, no advertising or tracking scripts, and no third-party analytics."
 LAST = "Nothing is sold or shared with anyone else."
 # What replaces NO_THIRD_PARTY, and the line added under "Third parties", while Google is in use:
@@ -33,12 +34,17 @@ GOOGLE_MCP = ("Google Analytics for the MCP server: each connection and tool cal
 SECTIONS = [
     ("What is collected",
      ["Counts, per day: page views by page type, MCP requests, which tools were called, the client name an MCP client "
-      "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, clicks on the Support link, rate-limit hits and errors.",
+      "sends (for example \"claude-ai\"), the referring website's domain, crawler visits, clicks on the Support link, Yes and No answers to the feedback question, rate-limit hits and errors.",
       "A daily count of distinct visitors, made from a random salt that is held in memory and replaced every day, so "
       "visitors can't be linked from one day to the next.",
       NO_THIRD_PARTY,
       "The form on the data-for-products page: if you send it, the name, email address, organization and message you "
-      "type are stored so the message can be answered. It is the only place the site asks who you are."]),
+      "type are stored so the message can be answered.",
+      "The feedback box: if you send it, your message and the page you were on are stored so it can be read, with "
+      "your email address if you chose to give one. After a lookup the site may ask once whether you found what you "
+      "needed; your browser keeps a note that it asked, so it doesn't ask again, and that note is not sent anywhere.",
+      "That form and the feedback box are the only places the site asks who you are, and in the feedback box it "
+      "is optional."]),
     ("What is not stored",
      ["IP addresses: used in memory to apply the per-IP rate limits, then forgotten. They are never written to disk or "
       "to the analytics database.",
@@ -57,7 +63,7 @@ SECTIONS = [
     ("Retention",
      ["Daily counts are kept so trends can be compared over time; they contain no personal data. Hosting request logs "
       "are kept for the hosting provider's standard log retention period. Download links for large GeoJSON sets expire "
-      "after an hour; the files are generated on request and not kept. Messages sent through the data form are kept "
+      "after an hour; the files are generated on request and not kept. Messages sent through the data form and the feedback box are kept "
       "until you ask for them to be deleted."]),
     ("The data itself",
      ["Boundaries and officials come from public sources (U.S. Census Bureau, state and county election offices, "

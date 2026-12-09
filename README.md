@@ -208,6 +208,12 @@ Tool text on these pages comes from the tools' own descriptions and the counts f
 Stripe pay-what-you-want Payment Link, Ko-fi, GitHub Sponsors…) to show a Support button on the demo and a Support
 line in `/llms.txt` and in 429 responses.
 
+**Feedback pop-up.** Every page carries a Feedback button that opens a short box (a message, an optional email
+address). Once per browser, a few seconds after a lookup finishes, a small question asks "Did you find what you
+needed?"; Yes and No are counted, and No opens the box. Messages are stored in the analytics database and listed on
+`/stats`, with the Yes and No counts. The code is [`feedback.py`](src/election_atlas/feedback.py); the limits are
+`FEEDBACK_PER_MINUTE` (5) and `FEEDBACK_PER_DAY` (20) per address.
+
 **Paid keys (dormant).** [`billing.py`](src/election_atlas/billing.py) and the Stripe webhook at `/stripe/webhook` are
 still there in case paid access comes back:
 - a valid `Authorization: Bearer ea_live_...` key skips the limits;

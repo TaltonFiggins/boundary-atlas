@@ -77,7 +77,7 @@ def page_group(path: str) -> str | None:
     for prefix, name in (("/zip/", "zip"), ("/city/", "city"), ("/state/", "state"), ("/congressional-district/", "district"),
                          ("/guides/", "guide"), ("/sitemap", "sitemap"), ("/v1/boundaries", "download"),
                          ("/demo/api/", "api_demo"), ("/api/address", "api_lookup"), ("/api/enquiry", "api_enquiry"),
-                         ("/api/support-click", "support_click")):
+                         ("/api/support-click", "support_click"), ("/api/feedback", "api_feedback")):
         if path.startswith(prefix):
             return name
     return {"/": "home", "/lookup": "lookup", "/demo": "demo", "/guides": "guides", "/states": "states",
@@ -334,6 +334,8 @@ class Analytics:
             if scope["method"] == "POST" and not bot_name(ua) and COLLECTOR.first_today("support", ip, ua):
                 COLLECTOR.add("support", "click")   # one per visitor per day
             return
+        if group == "api_feedback":    # feedback.py counts what was sent itself
+            return
         if group in ("api_lookup", "api_demo", "api_enquiry", "download"):
             COLLECTOR.add("api", group)
             return
@@ -410,6 +412,8 @@ def summary(days: int = 30) -> dict:
                 daily[day]["mcp_requests"] += n
             if kind == "support":
                 daily[day]["support_clicks"] += n
+            if kind == "feedback":   # yes / no answers to "did you find what you needed", and messages sent
+                daily[day][f"feedback_{key}"] += n
             if kind == "api" and key in ("api_demo", "api_lookup"):
                 daily[day]["lookups"] += n
     for host in own_hosts() & set(by.get("referrer_hosts") or ()):   # days counted before OWN_HOSTS named this host
@@ -442,7 +446,7 @@ def authorized(headers: dict) -> bool:
     return False
 
 
-def stats_html(s: dict, enquiries: list[dict] | None = None) -> str:
+def stats_html(s: dict, enquiries: list[dict] | None = None, feedback: list[dict] | None = None) -> str:
     def table(title, d, k="", v="Count"):
         if not d:
             return f"<h2>{E(title)}</h2><p class=note>Nothing yet.</p>"
@@ -458,6 +462,13 @@ def stats_html(s: dict, enquiries: list[dict] | None = None) -> str:
                  for q in enquiries or [])
     eq_html = ("<h2>Messages from the data page</h2>" + (f"<table><tr><th>Sent (UTC)</th><th>From</th><th>Need</th><th>Message</th></tr>{eq}</table>"
                                                          if eq else "<p class=note>None yet.</p>"))
+    def who(q):
+        return f'<a href="mailto:{E(q["email"])}">{E(q["email"])}</a>' if q["email"] else ""
+    fb = "".join(f"<tr><td>{E(q['at'][:16].replace('T', ' '))}</td><td>{E(q['page'])}</td><td>{E(q['helpful'])}</td><td>{who(q)}</td>"
+                 f"<td style='white-space:pre-wrap'>{E(q['message'])}</td></tr>" for q in feedback or [])
+    fb_html = ("<h2>Feedback from the pop-up</h2>" + (
+        f"<table><tr><th>Sent (UTC)</th><th>Page</th><th>Found what they needed</th><th>Email</th><th>Message</th></tr>{fb}</table>"
+        if fb else "<p class=note>None yet.</p>"))
     since = t.get("suspects_split_since")
     split = (f" Suspected automated traffic was only separated out from {E(since)}; earlier days' page views and visitors "
              "still include it." if since and any(r["day"] < since for r in t["daily"]) else "")
@@ -477,6 +488,7 @@ th,td{{text-align:left;padding:7px 10px;border-top:1px solid #e3e1da}}.n{{text-a
 separately. Unique counts are approximate (a daily hash, nothing stored about people).{split}</p>
 {g_html}
 {eq_html}
+{fb_html}
 <h2>By day</h2><table><tr><th>Day</th><th class=n>Page views</th><th class=n>Visitors</th><th class=n>Suspected automated</th><th class=n>Crawler hits</th>
 <th class=n>MCP requests</th><th class=n>Tool calls</th><th class=n>Agents</th></tr>{dd}</table>
 <div class=grid><div>{table("Referrals from AI assistants", t.get("ai_referrals", {}), "Assistant")}</div>
@@ -493,6 +505,7 @@ separately. Unique counts are approximate (a daily hash, nothing stored about pe
 <div>{table("MCP methods", t.get("mcp_methods", {}), "Method", "Requests")}</div>
 <div>{table("API use", t.get("api", {}), "Endpoint", "Requests")}</div>
 <div>{table("Support link (counted from Dec 7, 2026)", t.get("support", {}), "What", "Count")}</div>
+<div>{table("Feedback question: did you find what you needed (counted from Dec 9, 2026)", t.get("feedback", {}), "Answer", "Count")}</div>
 <div>{table("Rate-limited", t.get("rate_limited", {}), "What", "Requests")}</div>
 <div>{table("Errors", t.get("errors", {}), "Page:status", "Requests")}</div></div>
 <p class=note>JSON: /stats.json (same login).</p></main></body></html>"""
@@ -511,12 +524,12 @@ def register(mcp) -> None:
     async def stats(request: Request) -> Response:
         if not authorized({k.lower(): v for k, v in request.headers.items()}):
             return deny()
-        from election_atlas import offer
-        return HTMLResponse(stats_html(summary(), offer.recent()), headers={"Cache-Control": "no-store"})
+        from election_atlas import feedback, offer
+        return HTMLResponse(stats_html(summary(), offer.recent(), feedback.recent()), headers={"Cache-Control": "no-store"})
 
     @mcp.custom_route("/stats.json", methods=["GET"])
     async def stats_json(request: Request) -> Response:
         if not authorized({k.lower(): v for k, v in request.headers.items()}):
             return deny()
-        from election_atlas import offer
-        return JSONResponse({**summary(), "enquiries": offer.recent()}, headers={"Cache-Control": "no-store"})
+        from election_atlas import feedback, offer
+        return JSONResponse({**summary(), "enquiries": offer.recent(), "feedback_messages": feedback.recent()}, headers={"Cache-Control": "no-store"})
