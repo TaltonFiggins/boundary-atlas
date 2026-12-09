@@ -275,6 +275,19 @@ def test_client_ip_trust_modes(monkeypatch):
     assert demo.client_ip(_req({"CF-Connecting-IP": "2.2.2.2"})) == "10.0.0.2"   # only the named header
 
 
+def test_client_ip_behind_cloudflare_trusts_its_header_only_from_cloudflare(monkeypatch):
+    monkeypatch.setenv("DEMO_TRUST_PROXY", "x-real-ip")
+    via = {"X-Real-IP": "172.68.1.9", "CF-Connecting-IP": "203.0.113.7"}          # arrived from a Cloudflare address
+    direct = {"X-Real-IP": "198.51.100.4", "CF-Connecting-IP": "203.0.113.7"}     # arrived directly, header made up
+    assert demo.client_ip(_req(via)) == "172.68.1.9"                              # off unless asked for
+    monkeypatch.setenv("DEMO_TRUST_CLOUDFLARE", "1")
+    assert demo.client_ip(_req(via)) == "203.0.113.7"
+    assert demo.client_ip(_req(direct)) == "198.51.100.4"
+    assert demo.client_ip(_req({"X-Real-IP": "2606:4700:10::1", "CF-Connecting-IP": "2001:db8::5"})) == "2001:db8::5"
+    assert demo.client_ip(_req({"X-Real-IP": "172.68.1.9"})) == "172.68.1.9"      # no header: the address it came from
+    assert not demo.from_cloudflare("not an address")
+
+
 def test_limiter_forgets_idle_and_caps_clients():
     lim = demo.RateLimiter(max_clients=3)
     t = 1_000_000.0

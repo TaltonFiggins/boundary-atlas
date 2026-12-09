@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import ipaddress
 import json
 import math
 import os
@@ -126,13 +127,41 @@ LIMITER = RateLimiter()
 _WORK = threading.Lock()          # one lookup computes at a time (shared SQLite connection, CPU-bound shapes)
 
 
+# Cloudflare's own addresses (https://www.cloudflare.com/ips/, read 2026-12-09). A request is taken to have come
+# through Cloudflare only when the address it arrived from is one of these.
+CLOUDFLARE_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+    "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29",
+    "2c0f:f248::/32"))
+
+
+def from_cloudflare(address: str) -> bool:
+    try:
+        a = ipaddress.ip_address(address.strip())
+    except ValueError:
+        return False
+    return any(a.version == n.version and a in n for n in CLOUDFLARE_NETS)
+
+
 def client_ip(request: Request) -> str:
     """The visitor's IP, used as the rate-limit bucket. Proxy headers are trusted only when DEMO_TRUST_PROXY is set,
     otherwise anyone could pick their own bucket:
       * DEMO_TRUST_PROXY=<header name> (e.g. fly-client-ip, cf-connecting-ip, x-real-ip): only that header, which
         your proxy sets and overwrites;
       * DEMO_TRUST_PROXY=1: the last X-Forwarded-For entry, the one your proxy appended (earlier entries are whatever
-        the visitor sent)."""
+        the visitor sent).
+    DEMO_TRUST_CLOUDFLARE=1 adds one step for a host that sits behind Cloudflare but still answers directly too: when
+    the address found by the rule above is one of Cloudflare's, the visitor is whoever CF-Connecting-IP names. A
+    request that did not come from Cloudflare cannot use that header to pick its bucket."""
+    ip = _peer_ip(request)
+    if os.environ.get("DEMO_TRUST_CLOUDFLARE", "").strip() == "1" and from_cloudflare(ip):
+        return request.headers.get("cf-connecting-ip", "").strip() or ip
+    return ip
+
+
+def _peer_ip(request: Request) -> str:
     trust = os.environ.get("DEMO_TRUST_PROXY", "").strip().lower()
     if trust == "1":
         fwd = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]

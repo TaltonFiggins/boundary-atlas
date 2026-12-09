@@ -171,6 +171,9 @@ finishes. Behind a proxy or CDN, set `DEMO_TRUST_PROXY` so the limit counts the 
 - `DEMO_TRUST_PROXY=1`: the last `X-Forwarded-For` entry, the one your proxy appended (earlier entries come from the
   visitor and are ignored).
 
+`DEMO_TRUST_CLOUDFLARE=1` adds one step for a host that sits behind Cloudflare and still answers directly: when the
+address found by the rule above is one of Cloudflare's, the visitor is the one `CF-Connecting-IP` names.
+
 Leave it unset when visitors connect directly, or they could pick their own rate-limit bucket. The server also runs
 uvicorn with `proxy_headers=False`, so no other layer rewrites the client address. Run tests with `uv run pytest`.
 

@@ -171,6 +171,6 @@ def _fresh_demo_state(monkeypatch):
     if lookup.LIMITER is not None:
         lookup.LIMITER.hits.clear()
         lookup.LIMITER.inflight.clear()
-    for v in ("DEMO_TRUST_PROXY", "DONATE_URL", "CHECKOUT_URL"):
+    for v in ("DEMO_TRUST_PROXY", "DEMO_TRUST_CLOUDFLARE", "DONATE_URL", "CHECKOUT_URL"):
         monkeypatch.delenv(v, raising=False)
     yield
