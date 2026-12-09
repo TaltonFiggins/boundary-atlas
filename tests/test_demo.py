@@ -736,7 +736,7 @@ def test_every_tool_has_title_and_read_only_hint():
     assert len(tools) >= 12
     for t in tools:
         assert t.title, t.name
-        assert t.annotations and t.annotations.model_dump(by_alias=True)["readOnlyHint"] is True, t.name
+        assert t.annotations and t.annotations.model_dump(by_alias=True)["readOnlyHint"] is (t.name != "send_feedback"), t.name
 
 # ---------- officials ----------
 
@@ -1453,6 +1453,42 @@ def test_feedback_popup_is_on_every_page_and_stores_what_is_sent(tracked, monkey
     assert c.get("/stats.json", headers=auth).json()["feedback_messages"][1]["email"] == "ada@example.org"
     page = c.get("/stats", headers=auth).text
     assert "Feedback from the pop-up" in page and "mailto:ada@example.org" in page and "id=fb-dialog" not in page
+    assert c.post("/api/feedback", json={"message": "Not an agent", "page": "mcp"}, headers=BROWSER).json() == {"ok": True}
+    assert feedback.recent()[0]["page"] == ""                               # a form cannot claim to be an agent
+
+
+def test_send_feedback_tool_stores_a_note_from_an_agent(tracked, monkeypatch):
+    c, analytics = tracked
+    import asyncio
+    from election_atlas import feedback
+    monkeypatch.setattr(feedback, "LIMITER", None)
+    monkeypatch.setenv("FEEDBACK_PER_MINUTE", "50")
+    monkeypatch.setenv("FEEDBACK_PER_DAY", "3")
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    a = tools["send_feedback"].annotations.model_dump(by_alias=True)
+    assert a["readOnlyHint"] is False and a["destructiveHint"] is False and tools["send_feedback"].title == "Send feedback"
+    assert "send_feedback" in c.get("/llms.txt").text and "send_feedback" in c.get("/llms-full.txt").text
+    assert "send_feedback" in c.get("/").text and "send_feedback tool" in c.get("/privacy").text
+
+    assert server.send_feedback("  ") == {"sent": False, "error": "Write a message first."}
+    assert server.send_feedback("x" * 4001)["sent"] is False
+    assert "email" in server.send_feedback("Hello", reply_to="nope")["error"]
+    assert feedback.recent() == []
+    assert server.send_feedback(" No school board districts for Ohio. ", found_what_was_needed=False)["sent"] is True
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "send_feedback", "arguments": {"message": "Ward 3 of Newark has the wrong member.",
+                                                              "reply_to": "ada@example.org"}}}
+    r = c.post("/mcp", json=call, headers={"accept": "application/json, text/event-stream", "user-agent": "claude-code/2.0"})
+    assert r.status_code == 200 and json.loads(r.json()["result"]["content"][0]["text"])["sent"] is True
+    got = feedback.recent()
+    assert [(g["page"], g["helpful"], g["email"]) for g in got] == [("mcp", "", "ada@example.org"), ("mcp", "no", "")]
+    assert got[1]["message"] == "No school board districts for Ohio."
+    assert server.send_feedback("Two")["sent"] is True and server.send_feedback("Three")["sent"] is True
+    r = server.send_feedback("Four")                                         # the fourth from one caller today
+    assert r["sent"] is False and "per day" in r["error"] and len(feedback.recent()) == 4
+    s = analytics.summary()
+    assert s["feedback"] == {"agent_message": 4} and s["tools"]["send_feedback"] == 1
+    assert s["daily"][-1]["feedback_agent_message"] == 4
 
 
 def test_feedback_is_limited_per_sender_and_per_day(tracked, monkeypatch):

@@ -66,6 +66,8 @@ ZCTAs approximate USPS ZIP Codes."""
 
 RO = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 RO_OPEN = ToolAnnotations(readOnlyHint=True, openWorldHint=True)   # read-only, but asks an outside service
+# the one tool that stores something: a note for the people who run the server (send_feedback)
+NOTE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 mcp = MCPServer("boundary-atlas", title="Boundary Atlas", instructions=INSTRUCTIONS, version="0.4.0")
 _conn: sqlite3.Connection | None = None
 
@@ -924,6 +926,33 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     return {"query": {"id": id, "lat": lat, "lon": lon}, "officials": out, "vacant_districts": vacant,
             "no_member_on_record": no_data, "sources": sources,
             "source": next((x for x in sources if x["id"] == "unitedstates-congress-legislators"), None)}
+
+
+@mcp.tool(title="Send feedback", annotations=NOTE)
+def send_feedback(message: str, found_what_was_needed: bool | None = None, reply_to: str | None = None) -> dict:
+    """Send a note to the people who run Boundary Atlas: a place, district or official that is missing or wrong, or
+    a tool that was confusing. Use it when the user asks you to pass something on, or when this server could not give
+    what the user needed (say what was asked for, such as 'school board districts in Ohio').
+
+    The note is stored and read by a person; nothing is returned but a receipt. Leave out personal details (names,
+    street addresses, coordinates) unless the user wants them sent. found_what_was_needed: true or false, when you
+    know. reply_to: an email address, only when the user asks for a reply. Up to 4,000 characters, a few notes a day."""
+    d, why = feedback.clean({"message": message, "email": reply_to or "",
+                             "helpful": {True: "yes", False: "no"}.get(found_what_was_needed, "")})
+    if d is None or not d["message"]:
+        return {"sent": False, "error": why or "Write a message first."}
+    d["page"] = feedback.AGENT_PAGE   # set here, so a form on the site cannot claim to be an agent
+    caller = _KEY.get() or "local"
+    ok, retry, reason = feedback._limiter().acquire(caller)
+    if not ok:
+        return {"sent": False, "error": reason, "retry_after_s": retry}
+    try:
+        if not feedback.save(d):
+            return {"sent": False, "error": "Too many messages today. Try again tomorrow."}
+    finally:
+        feedback._limiter().release(caller)
+    analytics.COLLECTOR.add("feedback", "agent_message")
+    return {"sent": True, "note": "Stored. A person reads these; a reply comes only if you gave reply_to."}
 
 
 # ---------- HTTP: health, Stripe webhook, key reveal ----------

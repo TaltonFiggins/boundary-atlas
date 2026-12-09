@@ -1,7 +1,7 @@
 """/privacy: what the hosted site and MCP server collect (directory listings need a privacy policy URL).
 
 Keep this in step with analytics.py, demo.py (client_ip, geocode), lookup.py, offer.py (the stored form) and
-feedback.py (the feedback box).
+feedback.py (the feedback box and the send_feedback tool).
 SUPPORT_EMAIL, when set, is the contact address; otherwise the page points to the contact link only.
 """
 
@@ -43,13 +43,16 @@ SECTIONS = [
       "The feedback box: if you send it, your message and the page you were on are stored so it can be read, with "
       "your email address if you chose to give one. After a lookup the site may ask once whether you found what you "
       "needed; your browser keeps a note that it asked, so it doesn't ask again, and that note is not sent anywhere.",
-      "That form and the feedback box are the only places the site asks who you are, and in the feedback box it "
-      "is optional."]),
+      "The send_feedback tool on the MCP server: when an agent calls it, the note it sends is stored so it can be "
+      "read, with an email address only if one was given for a reply.",
+      "That form, the feedback box and the send_feedback tool are the only places that ask who you are, and in "
+      "the last two it is optional."]),
     ("What is not stored",
      ["IP addresses: used in memory to apply the per-IP rate limits, then forgotten. They are never written to disk or "
       "to the analytics database.",
       "Addresses you type and points you share: used once to answer the lookup and not stored or logged. Tool "
-      "arguments sent to the MCP server (IDs, coordinates, addresses) are not stored either; only the tool's name is counted."]),
+      "arguments sent to the MCP server (IDs, coordinates, addresses) are not stored either; only the tool's name is counted. "
+      "The one exception is the send_feedback tool: the note an agent sends with it is stored, as described above."]),
     ("Third parties",
      ["U.S. Census Geocoder: a US address typed on the site, or sent to the lookup_address tool, goes to the Census Bureau's free geocoder to get its coordinates "
       "(census.gov privacy policy applies).",

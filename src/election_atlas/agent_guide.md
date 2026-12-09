@@ -48,6 +48,10 @@
 When matching an election-night results feed (e.g. Clarity ENR precinct names) to precinct IDs, list the county's
 precincts once and match names locally; precinct names in results feeds rarely match Census names exactly.
 
+If the server could not give what the user needed (a missing city, a wrong boundary or official), or the user asks
+you to pass something on, call `send_feedback` with a short note. A person reads it. Leave out personal details
+such as names and street addresses unless the user wants them sent.
+
 The hosted server is free and needs no key. It is rate-limited per IP address (60 requests a minute, 3,000 a day,
 4 at once); on a 429, wait for the `Retry-After` seconds. Batch where you can: one `get_boundaries` call with
 `children_level` beats hundreds of single-shape calls.

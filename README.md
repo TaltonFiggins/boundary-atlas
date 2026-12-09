@@ -71,6 +71,7 @@ Statewide precinct and provincial sources are listed in [`ingest/precinct_source
 | `nearest_geographies` | Nearest internal point to a lat/lon (approximate; prefer `locate_point`) |
 | `data_freshness` | Per-source fetched/checked times, vintage, refresh interval, overdue flag, refresh log |
 | `coverage_summary` | Row counts and vintages by level |
+| `send_feedback` | Send a note to the people who run the server: what was missing, wrong or confusing. The only tool that stores anything |
 
 ## Run it
 
@@ -212,7 +213,8 @@ line in `/llms.txt` and in 429 responses.
 address). Once per browser, a few seconds after a lookup finishes, a small question asks "Did you find what you
 needed?"; Yes and No are counted, and No opens the box. Messages are stored in the analytics database and listed on
 `/stats`, with the Yes and No counts. The code is [`feedback.py`](src/election_atlas/feedback.py); the limits are
-`FEEDBACK_PER_MINUTE` (5) and `FEEDBACK_PER_DAY` (20) per address.
+`FEEDBACK_PER_MINUTE` (5) and `FEEDBACK_PER_DAY` (20) per address. People who use the server through an agent never
+see a page, so the `send_feedback` tool stores a note in the same place, marked as sent through an agent.
 
 **Paid keys (dormant).** [`billing.py`](src/election_atlas/billing.py) and the Stripe webhook at `/stripe/webhook` are
 still there in case paid access comes back:

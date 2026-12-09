@@ -466,8 +466,8 @@ def stats_html(s: dict, enquiries: list[dict] | None = None, feedback: list[dict
         return f'<a href="mailto:{E(q["email"])}">{E(q["email"])}</a>' if q["email"] else ""
     fb = "".join(f"<tr><td>{E(q['at'][:16].replace('T', ' '))}</td><td>{E(q['page'])}</td><td>{E(q['helpful'])}</td><td>{who(q)}</td>"
                  f"<td style='white-space:pre-wrap'>{E(q['message'])}</td></tr>" for q in feedback or [])
-    fb_html = ("<h2>Feedback from the pop-up</h2>" + (
-        f"<table><tr><th>Sent (UTC)</th><th>Page</th><th>Found what they needed</th><th>Email</th><th>Message</th></tr>{fb}</table>"
+    fb_html = ("<h2>Feedback from the pop-up and from agents</h2>" + (
+        f"<table><tr><th>Sent (UTC)</th><th>Page (mcp: sent by an agent)</th><th>Found what they needed</th><th>Email</th><th>Message</th></tr>{fb}</table>"
         if fb else "<p class=note>None yet.</p>"))
     since = t.get("suspects_split_since")
     split = (f" Suspected automated traffic was only separated out from {E(since)}; earlier days' page views and visitors "

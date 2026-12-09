@@ -24,7 +24,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 TOOLS = ("search_geographies", "lookup_address", "get_geography", "list_children", "list_geographies",
-         "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary")
+         "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary",
+         "send_feedback")
 REPO = "https://github.com/TaltonFiggins/boundary-atlas"
 BOOTSTRAP_PATH = "/assets/bootstrap-5.3.3.min.css"   # pages.BOOTSTRAP links it
 SUPPORT_CLICK_PATH = "/api/support-click"   # pinged when a visitor clicks a Support link; analytics.py counts it
@@ -436,7 +437,7 @@ def home_html() -> str:
 
 <section class="border-top py-5"><div class=container>
   <h2 class=mt-0>Tools</h2>
-  <p class=text-body-secondary>Eleven read-only tools. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
+  <p class=text-body-secondary>Twelve read-only tools, and one that sends feedback. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
   <code>ca:federal_electoral_district:35001</code>.</p>
   <div class=table-responsive><table class=table>{tools}</table></div>
 </div></section>

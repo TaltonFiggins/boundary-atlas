@@ -11,6 +11,9 @@ on its own is only counted (kind `feedback` in analytics.py), once per visitor p
 used in memory for the per-IP limit (FEEDBACK_PER_MINUTE, FEEDBACK_PER_DAY) and never stored. A filled honeypot field
 is answered as sent and dropped. Keep privacy.py in step.
 
+People who use the server through an agent never see a page, so the same table also takes notes from the
+send_feedback tool (server.py); those carry the page `mcp` and are limited per caller instead of per IP address.
+
 This module imports nothing from the page modules at load, so pages.py, site.py and demo.py can all use widget_html.
 """
 
@@ -27,6 +30,7 @@ from starlette.responses import JSONResponse, Response
 from election_atlas import analytics
 
 PATH = "/api/feedback"
+AGENT_PAGE = "mcp"        # the `page` of a note sent through the send_feedback tool (server.py)
 FIELDS = {"message": 4000, "email": 200, "page": 200}
 MAX_PER_DAY_ALL = 300     # across everyone: a flood stops here instead of filling the disk
 ASK_AFTER_MS = 6000       # how long after a lookup the question appears
