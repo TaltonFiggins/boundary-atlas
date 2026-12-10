@@ -25,7 +25,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 TOOLS = ("search_geographies", "lookup_address", "get_geography", "list_children", "list_geographies",
          "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary",
-         "match_addresses", "send_feedback")
+         "match_addresses", "federal_spending", "send_feedback")
 # Tools that exist only while their own data file sits beside the atlas (profiles.py, results.py).
 OPTIONAL_TOOLS = (("demographic_profile", "profiles"), ("election_results", "results"))
 REPO = "https://github.com/TaltonFiggins/boundary-atlas"

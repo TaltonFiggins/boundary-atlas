@@ -77,6 +77,8 @@ RO_OPEN = ToolAnnotations(readOnlyHint=True, openWorldHint=True)   # read-only, 
 NOTE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 mcp = MCPServer("boundary-atlas", title="Boundary Atlas", instructions=INSTRUCTIONS, version="0.4.0")
 _conn: sqlite3.Connection | None = None
+from election_atlas.spending import register as _register_spending   # federal spending, from the extra data file
+federal_spending = _register_spending(mcp, RO)
 
 
 def db() -> sqlite3.Connection:

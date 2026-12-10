@@ -84,6 +84,12 @@ redrawn for 2026, the previous-map member only where they can be tied to the dis
 Winners are from Wikipedia's 2026 results pages until official lists are loaded: say so when it matters. Council and
 county board members with `may_have_changed: true` were on file before the November 3, 2026 results took effect.
 
+`federal_spending(id)`: federal money in a US state, county or congressional district (USAspending.gov, fiscal years
+2025 and 2026): obligations in dollars by award type, top agencies, and dollars per resident (computed here).
+Recipient names are not included. Districts in states redrawn for 2026 (and Georgia and New York) return no figures and say
+why; Connecticut's planning regions have none. District figures are by the district recorded when each award was
+made, and awards spanning districts sit in none, so a district's total is lower than its share of the state's.
+
 `find_officials` and `lookup_address` take `detail=true`: each member of Congress and state legislator then carries
 offices with phone numbers, committees, term end, social links and campaign-finance totals (totals only, from the
 FEC), with the date each was fetched. Leave it off unless the user asks for contact details or committees.

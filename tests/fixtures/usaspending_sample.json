@@ -1,0 +1,316 @@
+{
+ "recipient": {
+  "category": "recipient",
+  "spending_level": "transactions",
+  "limit": 25,
+  "page_metadata": {
+   "page": 1,
+   "next": 2,
+   "previous": null,
+   "hasNext": true,
+   "hasPrevious": false
+  },
+  "results": [
+   {
+    "amount": 4783374067.89,
+    "recipient_id": null,
+    "name": "MULTIPLE RECIPIENTS",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 724746272.03,
+    "recipient_id": "bf9cd280-b7a0-642a-5795-f5156204f71a-C",
+    "name": "ASRC FEDERAL FACILITIES LOGISTICS, LLC",
+    "code": "148983229",
+    "uei": "MA1VZ6667CB1",
+    "total_outlays": null
+   },
+   {
+    "amount": 190105929.0,
+    "recipient_id": "e1164045-c437-4160-3d67-b604c974f605-C",
+    "name": "HOUSING AUTHORITY OF CITY OF NEWARK",
+    "code": "033491911",
+    "uei": "SJTMMSKN5M99",
+    "total_outlays": null
+   },
+   {
+    "amount": 137166204.15,
+    "recipient_id": "f360f59f-4329-903a-affb-d7870b1503be-C",
+    "name": "RUTGERS THE STATE UNIVERSITY OF NEW JERSEY",
+    "code": "090299830",
+    "uei": "YVVTQD8CJC79",
+    "total_outlays": null
+   },
+   {
+    "amount": 88167295.28,
+    "recipient_id": "f4a64a79-d58b-1a33-e1c4-fd06e17f73e6-C",
+    "name": "TRANSPORTATION, NEW JERSEY DEPT OF",
+    "code": "806657177",
+    "uei": "ML8GCTH8C975",
+    "total_outlays": null
+   },
+   {
+    "amount": 79351725.92,
+    "recipient_id": "2be23cc5-dd69-8ec3-c36d-4918e41ee3a5-C",
+    "name": "MONTCLAIR STATE UNIVERSITY",
+    "code": "053506184",
+    "uei": "CM4TTRKFCLF9",
+    "total_outlays": null
+   },
+   {
+    "amount": 61943925.0,
+    "recipient_id": "0b3896a3-7805-dca9-7315-b9964e99837b-C",
+    "name": "DONJON MARINE CO., LLC",
+    "code": "071176457",
+    "uei": "GRXJZ31K6LN9",
+    "total_outlays": null
+   },
+   {
+    "amount": 58964934.79,
+    "recipient_id": "82c8adbe-8cac-d692-3b0d-f0950057335a-C",
+    "name": "NEW JERSEY INSTITUTE OF TECHNOLOGY",
+    "code": "075162990",
+    "uei": "SGBMHQ7VXNH5",
+    "total_outlays": null
+   }
+  ],
+  "messages": [
+   "For searches, time period start and end dates are currently limited to an earliest date of 2007-10-01.  For data going back to 2000-10-01, use either the Custom Award Download feature on the website or one of our download or bulk_download API endpoints as listed on https://api.usaspending.gov/docs/endpoints. ",
+   "'subawards' will be deprecated in the future. Set \u2018spending_level\u2019 to \u2018subawards\u2019 instead. See documentation for more information. "
+  ]
+ },
+ "awarding_agency": {
+  "category": "awarding_agency",
+  "spending_level": "transactions",
+  "limit": 5,
+  "page_metadata": {
+   "page": 1,
+   "next": 2,
+   "previous": null,
+   "hasNext": true,
+   "hasPrevious": false
+  },
+  "results": [
+   {
+    "id": 539,
+    "code": "SSA",
+    "name": "Social Security Administration",
+    "agency_slug": "social-security-administration",
+    "amount": 3083549105.04,
+    "total_outlays": null
+   },
+   {
+    "id": 806,
+    "code": "HHS",
+    "name": "Department of Health and Human Services",
+    "agency_slug": "department-of-health-and-human-services",
+    "amount": 1800541736.78,
+    "total_outlays": null
+   },
+   {
+    "id": 1173,
+    "code": "DOD",
+    "name": "Department of Defense",
+    "agency_slug": "department-of-defense",
+    "amount": 818917506.66,
+    "total_outlays": null
+   },
+   {
+    "id": 882,
+    "code": "HUD",
+    "name": "Department of Housing and Urban Development",
+    "agency_slug": "department-of-housing-and-urban-development",
+    "amount": 407780662.17,
+    "total_outlays": null
+   },
+   {
+    "id": 561,
+    "code": "VA",
+    "name": "Department of Veterans Affairs",
+    "agency_slug": "department-of-veterans-affairs",
+    "amount": 207714140.52,
+    "total_outlays": null
+   }
+  ],
+  "messages": [
+   "For searches, time period start and end dates are currently limited to an earliest date of 2007-10-01.  For data going back to 2000-10-01, use either the Custom Award Download feature on the website or one of our download or bulk_download API endpoints as listed on https://api.usaspending.gov/docs/endpoints. ",
+   "'subawards' will be deprecated in the future. Set \u2018spending_level\u2019 to \u2018subawards\u2019 instead. See documentation for more information. "
+  ]
+ },
+ "geography_state": {
+  "scope": "place_of_performance",
+  "geo_layer": "state",
+  "spending_level": "transactions",
+  "results": [
+   {
+    "shape_code": "IL",
+    "display_name": "Illinois",
+    "aggregated_amount": 134617023259.04,
+    "population": 12812508,
+    "per_capita": 10506.69
+   },
+   {
+    "shape_code": "PA",
+    "display_name": "Pennsylvania",
+    "aggregated_amount": 281569078247.28,
+    "population": 13002700,
+    "per_capita": 21654.66
+   },
+   {
+    "shape_code": "CA",
+    "display_name": "California",
+    "aggregated_amount": 485803351541.55,
+    "population": 39538223,
+    "per_capita": 12286.93
+   },
+   {
+    "shape_code": "TX",
+    "display_name": "Texas",
+    "aggregated_amount": 311568563532.21,
+    "population": 29145505,
+    "per_capita": 10690.11
+   },
+   {
+    "shape_code": "VA",
+    "display_name": "Virginia",
+    "aggregated_amount": 214186919344.05,
+    "population": 8631393,
+    "per_capita": 24814.87
+   }
+  ],
+  "messages": []
+ },
+ "individuals_nj_essex": {
+  "category": "recipient",
+  "spending_level": "transactions",
+  "limit": 8,
+  "page_metadata": {
+   "page": 1,
+   "next": 2,
+   "previous": null,
+   "hasNext": true,
+   "hasPrevious": false
+  },
+  "results": [
+   {
+    "amount": 6653686107.31,
+    "recipient_id": null,
+    "name": "MULTIPLE RECIPIENTS",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 2686164.16,
+    "recipient_id": null,
+    "name": "REDACTED DUE TO PII",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "043b907a-748b-75ce-3a9a-e2c22c28897b-R",
+    "name": "NOBLEBRIDGE WEALTH MANAGEMENT LLC",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "0878eca1-68b2-c12f-3ed6-c8a0fbb11a6e-R",
+    "name": "KIT-UP",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "114a439d-0063-b068-b19d-a42e9e9ba915-R",
+    "name": "IRIE DENTAL SPA OF THE ORANGES, LIMITED LIABILITY COMPANY",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "470d28d7-af20-7dd5-d966-b6f22a0fb76f-R",
+    "name": "MAX'S RESTAURANT, CUISINE OF THE PHILIPPINES",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "6f8edf6f-71a2-2142-cf1b-db012e853778-R",
+    "name": "EAST WEST FOOD MART, LLC",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   },
+   {
+    "amount": 0.0,
+    "recipient_id": "74fbb3a2-065b-4bc3-c856-95ca769a0860-R",
+    "name": "JANE Q SAMPLE",
+    "code": null,
+    "uei": null,
+    "total_outlays": null
+   }
+  ],
+  "messages": [
+   "For searches, time period start and end dates are currently limited to an earliest date of 2007-10-01.  For data going back to 2000-10-01, use either the Custom Award Download feature on the website or one of our download or bulk_download API endpoints as listed on https://api.usaspending.gov/docs/endpoints. ",
+   "'subawards' will be deprecated in the future. Set \u2018spending_level\u2019 to \u2018subawards\u2019 instead. See documentation for more information. "
+  ]
+ },
+ "over_time_nj10_original": {
+  "group": "fiscal_year",
+  "results": [
+   {
+    "aggregated_amount": 3807150884.7799997,
+    "time_period": {
+     "fiscal_year": "2025"
+    },
+    "Contract_Obligations": 270902197.92,
+    "Direct_Obligations": 3125708475.31,
+    "Grant_Obligations": 407934527.55,
+    "Idv_Obligations": 0,
+    "Loan_Obligations": 1730973.14,
+    "Other_Obligations": 874710.86,
+    "total_outlays": null,
+    "Contract_Outlays": null,
+    "Direct_Outlays": null,
+    "Grant_Outlays": null,
+    "Idv_Outlays": null,
+    "Loan_Outlays": null,
+    "Other_Outlays": null
+   },
+   {
+    "aggregated_amount": 4128706227.04,
+    "time_period": {
+     "fiscal_year": "2026"
+    },
+    "Contract_Obligations": 255530639.6,
+    "Direct_Obligations": 3262773103.87,
+    "Grant_Obligations": 610020543.8,
+    "Idv_Obligations": 0,
+    "Loan_Obligations": -65175.11,
+    "Other_Obligations": 447114.88,
+    "total_outlays": null,
+    "Contract_Outlays": null,
+    "Direct_Outlays": null,
+    "Grant_Outlays": null,
+    "Idv_Outlays": null,
+    "Loan_Outlays": null,
+    "Other_Outlays": null
+   }
+  ],
+  "spending_level": "transactions",
+  "messages": [
+   "For searches, time period start and end dates are currently limited to an earliest date of 2007-10-01.  For data going back to 2000-10-01, use either the Custom Award Download feature on the website or one of our download or bulk_download API endpoints as listed on https://api.usaspending.gov/docs/endpoints. ",
+   "The 'subawards' field will be deprecated in the future. Set 'spending_level' to 'subawards' instead. See documentation for more information.",
+   "You may see additional month, quarter and year results when searching for Awards or Subawards. This is due to Awards or Subawards overlapping with the time period specified but having an 'action date' outside of that time period."
+  ]
+ }
+}
