@@ -579,6 +579,8 @@ async function lookup(params, label, attempt = 0) {
   clearTimeout(retryTimer); retryTimer = null;   // a newer query replaces one waiting to retry
   busy = true;
   $('#emptyhint').hidden = true;
+  // With Google's tag on, a point is kept for a reload from the start, so reloading before the answer arrives finds it.
+  if (tagOn && 'lat' in params) { try { sessionStorage.setItem('ba:pt', '#lat=' + params.lat + '&lon=' + params.lon); } catch (e) {} }
   let retryIn = null;
   msg(`Looking up ${esc(label)}…`, 'busy');
   try {
@@ -623,7 +625,7 @@ const pointHash = (d) => '#lat=' + (+d.point.lat).toFixed(6) + '&lon=' + (+d.poi
 function remember(data, params) {
   const zipLookup = 'zip' in params || !data.point;
   try { if (zipLookup) sessionStorage.removeItem('ba:pt'); else if (tagOn) sessionStorage.setItem('ba:pt', pointHash(data)); } catch (e) {}
-  if (tagOn && !zipLookup) return;
+  if (tagOn && !zipLookup) { if (location.search || location.hash) history.replaceState(null, '', location.pathname); return; }
   history.replaceState(null, '', location.pathname + (zipLookup ? zipQuery(data) : '') + (zipLookup ? '' : pointHash(data)));
 }
 // A district id is not personal data, so ?district= stays in the address even with Google's tag on.
@@ -650,6 +652,14 @@ if (!hs.get('lat') && !qs.get('zip') && !qs.get('address') && !qs.get('lat') && 
     if (saved && nav && nav.type === 'reload') new URLSearchParams(saved.replace(/^#/, '')).forEach((v, k) => hs.set(k, v));
   } catch (e) {}
 }
+// A #lat=&lon= link opened while the map is already showing changes only the fragment, so the page isn't loaded again:
+// look the point up here. With Google's tag on, the point comes out of the address first.
+addEventListener('hashchange', () => {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (!h.get('lat') || !h.get('lon')) return;
+  if (tagOn) history.replaceState(null, '', location.pathname);
+  lookup({lat: h.get('lat'), lon: h.get('lon')}, `${h.get('lat')}, ${h.get('lon')}`);
+});
 let handed = null;   // an address typed on the home page or /lookup, passed here without going through a URL
 try { handed = sessionStorage.getItem('ba:q'); sessionStorage.removeItem('ba:q'); } catch (e) {}
 if (handed) submit(handed);

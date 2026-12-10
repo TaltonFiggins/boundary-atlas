@@ -1672,7 +1672,7 @@ def test_google_tag_is_on_pages_only_when_configured_and_keeps_lookups_out(clien
     # the fragment is taken out of the address before the tag loads, and only when the tag is on
     keep = "window.__h=location.hash;if(/[#&](lat|lon)=/i.test(window.__h))history.replaceState(null,'',location.pathname+location.search);"
     assert keep in page and page.index(keep) < page.index(hide) < page.index("googletagmanager")
-    assert "if (tagOn && !zipLookup) return;" in page and "pointHash(data)" in page
+    assert "if (tagOn && !zipLookup) { if (location.search || location.hash) history.replaceState(null, '', location.pathname); return; }" in page and "pointHash(data)" in page
     assert "window.__q=" not in client.get("/zip/07102").text
     monkeypatch.delenv("GOOGLE_TAG_ID")
     forget()
@@ -1947,3 +1947,14 @@ def test_google_tag_does_not_hide_a_district_link(client, monkeypatch):
         for f in vars(pages).values():
             if hasattr(f, "cache_clear"):
                 f.cache_clear()
+
+
+def test_point_links_work_on_an_open_map_and_survive_an_early_reload(client):
+    """A #lat=&lon= link opened while the map is showing is looked up (only the fragment changes, so the page is not
+    loaded again). With Google's tag on, the point is kept for a reload from the start of the lookup, and a point
+    answer leaves a bare /demo in the address, so an earlier ?zip= does not come back on reload."""
+    t = client.get("/demo").text
+    assert "addEventListener('hashchange'" in t
+    assert "if (tagOn) history.replaceState(null, '', location.pathname);" in t
+    assert "if (tagOn && 'lat' in params) { try { sessionStorage.setItem('ba:pt'" in t
+    assert "if (tagOn && !zipLookup) { if (location.search || location.hash) history.replaceState(null, '', location.pathname); return; }" in t
