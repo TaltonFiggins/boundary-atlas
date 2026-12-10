@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from election_atlas import demo, pages, site
+from election_atlas import rosters
 
 E = pages.E
 
@@ -22,7 +23,10 @@ US_ORDER = [("place", "City or town"), ("council_district", "City council distri
             ("county_district", "County board district"), ("county_subdivision", "Town or township"),
             ("zcta", "ZIP code"), ("congressional_district", "Congressional district"),
             ("state_senate_district", "State senate district"), ("state_house_district", "State house district"),
-            ("precinct", "Voting precinct"), ("state", "State")]
+            ("precinct", "Voting precinct"), ("school_district_unified", "School district"),
+            ("school_district_elementary", "Elementary school district"),
+            ("school_district_secondary", "High school district"), ("metro_area", "Metro area"),
+            ("tribal_area", "Tribal area"), ("state", "State")]
 CA_ORDER = [("census_subdivision", "Municipality"), ("census_division", "Census division"),
             ("federal_electoral_district", "Federal riding"), ("polling_division", "Federal polling division"),
             ("provincial_electoral_district", "Provincial electoral district"),
@@ -110,8 +114,15 @@ def describe(lat: float, lon: float) -> dict:
     town_is_city = bool(town and not by.get("place") and not pages.statistical(town["name"])
                         and town["id"].rsplit(":", 1)[1][:2] in pages.MUNICIPAL_TOWNSHIP_STATES)
     items = []
+    dc_ward_shown = bool(by.get("council_district") and pages.ward_no(by["council_district"]["id"]) is not None
+                         and by.get("state_senate_district") and pages.is_dc_ward(by["state_senate_district"]["id"])
+                         and pages.ward_no(by["council_district"]["id"]) == pages.ward_no(by["state_senate_district"]["id"]))
     for lvl, label in (CA_ORDER if country == "CA" else US_ORDER):
         r = by.get(lvl)
+        if lvl == "state_senate_district" and r:
+            label = pages.level_name(lvl, r["id"])   # DC's council ward
+            if dc_ward_shown:
+                continue   # the city council district row already shows the same ward
         if lvl == "place" and not r:
             if town_is_city:   # the township is the municipality: show it as the city, once
                 items.append({"label": label, "name": _name(town), "detail": "", "url": _link(town), "id": town["id"]})
@@ -143,19 +154,20 @@ def describe(lat: float, lon: float) -> dict:
         geos = ([city["id"]] if city else []) + [
             by[l]["id"] for l in ("council_district", "county_district", "congressional_district", "state",
                                   "state_senate_district", "state_house_district") if l in by]
-        for o in S.officials_for(geos):
+        names = {r["id"]: r["name"] for r in rows}
+        for o in pages.dedupe_dc_wards(S.officials_for(geos)):
             party = pages.PARTY.get(o.get("party") or "", o.get("party") or "")
             caveat = None
             local = o["geo_id"].startswith(("us:council_district:", "us:county_district:"))
             if o.get("note") and not local:
-                caveat = "confirm on the city's website" if "Wikidata" in o["note"] else "elected under the previous map"
+                caveat = rosters.caveat(o)
             detail = " · ".join(x for x in (o.get("phone") or "", caveat) if x)
             if city and o["geo_id"] == city["id"]:
                 detail = " · ".join(x for x in (city["name"], detail) if x)
             if local or o["geo_id"].startswith(("us:state_senate_district:", "us:state_house_district:")):
-                dname = next((i["name"] for i in items if i.get("id") == o["geo_id"]), "")
+                dname = names.get(o["geo_id"], "")
                 detail = " · ".join(x for x in (dname, detail) if x)
-            items.append({"label": o["office"], "name": o["name"] + (f" ({party})" if party else ""),
+            items.append({"label": pages.office_title(o["office"], o["geo_id"]), "name": o["name"] + (f" ({party})" if party else ""),
                           "detail": detail, "url": o.get("website"), "id": o["id"], "external": True})
     units = {"place": city, "county": by.get("county"), "census_subdivision": by.get("census_subdivision")}
     links = S.links_for([u["id"] for u in units.values() if u])
@@ -262,13 +274,14 @@ def page_html() -> str:
 senate and state house districts, voting precinct and who represents it, using the maps in force for the November 3,
 2026 election. Free, and your address isn't stored.</p>
 {widget_html()}
+<p class=note>Have a list of addresses? <a href="/match">Match a whole file</a> to districts and officials.</p>
 <h2>What you'll see</h2>
 <p>The address on a map, with your city or town (or that you're in an unincorporated area), county, ZIP code,
 congressional district, state senate and state house districts, and voting precinct. In the largest cities and
 counties you also get your city council district or ward and your county board district. In Canada, "Use my location"
 shows your province, federal riding and polling division.</p>
-<p class=note>Officials shown: members of Congress serving now (until January 3, 2027), state legislators, the mayor
-where known, and the city council member and county supervisor or commissioner where their district maps are on file.
+<p class=note>Officials shown: members of Congress serving now and the members-elect who take office on January 3, 2027, state
+legislators, the mayor where known, and the city council member and county supervisor or commissioner where their district maps are on file.
 For your polling place, check your county election office.</p>
 <h2>Questions</h2>{faq_html}
 {pages.mcp_box('locate_point(lat=41.8786, lon=-87.6362)', "Your AI agent can do this for any address, or thousands of them.")}

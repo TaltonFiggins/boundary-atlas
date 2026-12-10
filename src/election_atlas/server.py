@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import numpy as np
@@ -34,14 +34,18 @@ import shapely
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from election_atlas import analytics, billing, boundaries, compare, demo, feedback, guides, lookup, offer, pages, privacy, site
+from election_atlas import analytics, api, billing, boundaries, compare, demo, feedback, guides, lookup, offer, pages, privacy, site
 from election_atlas.db import DB_PATH, connect, now
+from election_atlas import profiles   # demographic_profile, from its own file beside the atlas (see profiles.py)
+from election_atlas import rosters   # who holds each seat across the January 2027 change-over
 
 LEVELS = {
     "US": ["country", "state", "county", "county_district", "county_subdivision", "congressional_district",
-           "state_senate_district", "state_house_district", "place", "council_district", "precinct", "zcta", "vtd_2020"],
+           "state_senate_district", "state_house_district", "place", "council_district", "precinct", "zcta", "vtd_2020",
+           "school_district_unified", "school_district_elementary", "school_district_secondary", "metro_area",
+           "tribal_area"],
     "CA": ["country", "province", "census_division", "census_subdivision", "federal_electoral_district",
            "provincial_electoral_district", "polling_division", "provincial_polling_division"],
 }
@@ -55,10 +59,13 @@ IDs look like '<cc>:<level>:<code>': 'us:state:34', 'us:county:34013' (FIPS), 'u
 district 3; list a city's with list_children), 'us:precinct:...' (the current precinct where a state publishes
 one, else the 2020 Census VTD; check `vintage`), 'us:vtd_2020:...' (2020 VTDs kept for historical joins),
 'ca:province:35', 'ca:federal_electoral_district:35001'.
-What contains a US street address: lookup_address. A point (lat, lon), or Canada: locate_point. Find IDs by name with
-search_geographies ('Austin, TX', 'Cook County', '78701', 'TX-21').
-Cross between units with related_geographies (population shares: a ZIP's cities, counties and districts; a city's
-districts; level='zcta' lists the ZIPs in a city, county or district). Walk the hierarchy with list_children.
+What contains a US street address: lookup_address (address lookup is US only). A point (lat, lon), or Canada:
+locate_point. Who represents a point, district, city or ZIP: find_officials (elected officials are US only; for an
+address, lookup_address with include_officials=True). Find IDs by name with search_geographies ('Austin, TX',
+'Cook County', '78701', 'TX-21').
+Cross between units that overlap with related_geographies (population shares: a ZIP's cities, counties and districts;
+a city's districts; level='zcta' lists the ZIPs in a city, county or district). Walk down the hierarchy to the units
+nested inside one with list_children.
 Polygons: get_boundaries (GeoJSON; big sets come back as a download link, not inline). Every record carries its
 source, vintage and updated_at; call data_freshness before relying on precincts, which change between elections.
 lat/lon are internal points (inside the shape). Districts are not nested inside counties; their parent is the state.
@@ -86,6 +93,13 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     if "extra" in d:
         d["extra"] = json.loads(d["extra"])
     return d
+
+
+def _about(rows: list[dict]) -> list[dict]:
+    """`rows`, unchanged. Tells the day's counts which state or province they are in: analytics.note_region keeps
+    the two-letter code and nothing else."""
+    analytics.note_region(*{r.get("region") for r in rows})
+    return rows
 
 
 def _days_since(ts: str | None) -> float | None:
@@ -151,20 +165,22 @@ def _search_row(r: sqlite3.Row) -> dict:
 @mcp.tool(title="Search geographies", annotations=RO)
 def search_geographies(query: str, country: str | None = None, level: str | None = None,
                        region: str | None = None, limit: int = 10) -> dict:
-    """Find geographies by name and get their IDs: 'Austin, TX', 'Cook County', '78701', 'Toronto Centre',
-    'Newark ward 5', or a congressional district as 'TX-21' or "Texas's 21st congressional district".
+    """Find a city, county, ZIP code, congressional district, state legislative district, city council district or
+    voting precinct by name and get its ID: 'Austin, TX', 'Cook County', '78701', 'Toronto Centre', 'Newark ward 5',
+    or a congressional district as 'TX-21' or "Texas's 21st congressional district".
 
     Results are the best name matches, most populous first, as id, level, name, full_name, region and population;
     call get_geography(id) for the full record. `more` is true when there are further matches: add the state
     ('Springfield, MO') or a filter. country: 'US' or 'CA'. level: one of the levels from coverage_summary (e.g.
     'place', 'county', 'zcta', 'congressional_district', 'federal_electoral_district'). region: USPS state or
-    province code ('NJ', 'ON'). This searches names, not street addresses: for an address call lookup_address.
+    province code ('NJ', 'ON'). This searches names, not street addresses: for a US street address call
+    lookup_address.
     """
     limit = min(max(limit, 1), 100)
     if not level or level == "congressional_district":
         cd = _congressional_alias(query)
         if cd and (not region or region.upper() == cd["region"]) and (not country or country.upper() == "US"):
-            return {"results": [_search_row(cd)]}
+            return {"results": _about([_search_row(cd)])}
     tokens = _search_tokens(query)
     if not tokens:
         return {"results": [], "hint": "Give a name, e.g. 'Austin, TX', 'Cook County', '78701' or 'TX-21'."}
@@ -199,7 +215,7 @@ def search_geographies(query: str, country: str | None = None, level: str | None
             if st and len(tokens) > n:
                 rows = run(tokens[:-n], st)
                 break
-    out: dict[str, Any] = {"results": [_search_row(r) for r in rows[:limit]]}
+    out: dict[str, Any] = {"results": _about([_search_row(r) for r in rows[:limit]])}
     if len(rows) > limit:
         out["more"] = True
     if not rows:
@@ -217,6 +233,7 @@ def get_geography(id: str) -> dict:
     g = _row(db().execute("SELECT * FROM geographies WHERE id = ?", (id,)).fetchone())
     if not g:
         return {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
+    _about([g])
     chain, pid = [], g.get("parent_id")
     while pid:
         p = db().execute("SELECT id, level, name, parent_id FROM geographies WHERE id = ?", (pid,)).fetchone()
@@ -243,7 +260,10 @@ def get_geography(id: str) -> dict:
 @mcp.tool(title="Related geographies (crosswalk)", annotations=RO)
 def related_geographies(id: str, level: str | None = None, min_weight: float = 0.0,
                         limit: int = 500, offset: int = 0) -> dict:
-    """Links between geographies that overlap without nesting, with population shares.
+    """Crosswalk: the geographies that overlap `id` without being nested under it, each with a population share
+    (a ZIP code's cities, counties and districts; a city's congressional and state legislative districts; the ZIP
+    codes in a city, county or district). To walk down the hierarchy instead (a state's counties, a county's voting
+    precincts, a city's council districts), use list_children.
 
     Districts: for a precinct, county, town, city (place) or ZIP, the congressional, state senate and state house
     districts it falls in; for a district, the precincts, counties, towns, cities or ZIPs inside it (filter with
@@ -256,12 +276,13 @@ def related_geographies(id: str, level: str | None = None, min_weight: float = 0
     was placed by the nearest block. Use min_weight to drop slivers. ZCTAs approximate USPS ZIP Codes.
     """
     limit = min(max(limit, 1), 1000)
-    g = db().execute("SELECT level FROM geographies WHERE id = ?", (id,)).fetchone()
+    g = db().execute("SELECT level, region FROM geographies WHERE id = ?", (id,)).fetchone()
     if not g:
         return {"error": f"No geography with id {id!r}."}
+    analytics.note_region(g["region"])
     is_district = g["level"].endswith("_district")
     # Links point from the smaller or partial unit to the one it falls in (zcta -> place/county, place -> district).
-    reverse = is_district or (level == "zcta" and g["level"] != "zcta")
+    reverse = is_district or g["level"] == "metro_area" or (level == "zcta" and g["level"] != "zcta")
     mine, other = ("to_id", "from_id") if reverse else ("from_id", "to_id")
     where, args = f"l.{mine} = ? AND l.weight >= ?", [id, min_weight]
     if level:
@@ -276,8 +297,12 @@ def related_geographies(id: str, level: str | None = None, min_weight: float = 0
               "council_district": "us-local-district-block-links", "county_district": "us-local-district-block-links"}.get(
         g["level"] if g["level"] in LOCAL_LEVELS else "zcta" if (g["level"] == "zcta" or level == "zcta") else g["level"],
         "us-census-block-crosswalk")
-    src = db().execute("SELECT vintage, notes FROM sources WHERE id = ?", (src_id,)).fetchone()
-    direction = ("units inside" if is_district else "ZIP codes overlapping it (weight: share of each ZIP's residents)"
+    census = {"metro_area": "cbsa", "tribal_area": "aiannh"}.get(g["level"]) or {"metro_area": "cbsa", "tribal_area": "aiannh"}.get(level or "")
+    if census:   # metro and tribal links come from the Census TIGER files, not the block crosswalks
+        src = db().execute("SELECT vintage, notes FROM sources WHERE id LIKE ?", (f"us-census-tiger%-{census}-county-links",)).fetchone()
+    else:
+        src = db().execute("SELECT vintage, notes FROM sources WHERE id = ?", (src_id,)).fetchone()
+    direction = ("units inside" if is_district or g["level"] == "metro_area" else "ZIP codes overlapping it (weight: share of each ZIP's residents)"
                  if reverse else "units containing it")
     return {"id": id, "direction": direction,
             "total": total, "offset": offset, "results": [_row(r) for r in rows],
@@ -286,8 +311,12 @@ def related_geographies(id: str, level: str | None = None, min_weight: float = 0
 
 @mcp.tool(title="List children", annotations=RO)
 def list_children(id: str, level: str | None = None, limit: int = 200, offset: int = 0) -> dict:
-    """Geographies directly under `id` (state -> counties and districts, county -> precincts and towns,
-    province -> ridings). Filter with `level`; page with limit/offset (max 1000)."""
+    """Hierarchy: the geographies whose parent is `id`, each wholly inside it (a state's counties and congressional
+    and state legislative districts, a county's voting precincts, towns and county commissioner districts, a city's
+    city council districts, a province's ridings). For units that overlap `id` without nesting (the ZIP codes or
+    congressional districts of a city or county), use related_geographies instead.
+
+    Filter with `level`; page with limit/offset (max 1000)."""
     limit = min(max(limit, 1), 1000)
     where, args = "parent_id = ?", [id]
     if level:
@@ -299,13 +328,13 @@ def list_children(id: str, level: str | None = None, limit: int = 200, offset: i
         # Council and board districts in number order (1, 2, ... 10), not text order (1, 10, 11, 2).
         "ORDER BY level, CASE WHEN level IN ('council_district', 'county_district') THEN length(code) END, code "
         "LIMIT ? OFFSET ?", [*args, limit, offset])
-    return {"parent_id": id, "total": total, "offset": offset, "results": [_row(r) for r in rows]}
+    return {"parent_id": id, "total": total, "offset": offset, "results": _about([_row(r) for r in rows])}
 
 
 @mcp.tool(title="List geographies", annotations=RO)
 def list_geographies(country: str, level: str, region: str | None = None, limit: int = 500, offset: int = 0) -> dict:
-    """Every geography at one level, optionally within one state/province, e.g. all congressional districts
-    in 'NJ' or all federal ridings in 'ON'. Page with limit/offset (max 1000)."""
+    """Every geography at one level, optionally within one state/province, e.g. all congressional districts or
+    state legislative districts in 'NJ', or all federal ridings in 'ON'. Page with limit/offset (max 1000)."""
     limit = min(max(limit, 1), 1000)
     where, args = "country = ? AND level = ?", [country.upper(), level]
     if region:
@@ -315,7 +344,7 @@ def list_geographies(country: str, level: str, region: str | None = None, limit:
     rows = db().execute(
         f"SELECT id, code, name, region, parent_id, population, land_sqmi, lat, lon FROM geographies "
         f"WHERE {where} ORDER BY code LIMIT ? OFFSET ?", [*args, limit, offset])
-    return {"total": total, "offset": offset, "results": [_row(r) for r in rows]}
+    return {"total": total, "offset": offset, "results": _about([_row(r) for r in rows])}
 
 
 @mcp.tool(title="Nearest geographies", annotations=RO)
@@ -343,7 +372,7 @@ def data_freshness() -> dict:
     """When each upstream dataset was last fetched and checked, what period it describes (vintage),
     how often it is re-checked, and whether it is overdue. Includes the recent refresh history."""
     out = []
-    for s in db().execute("SELECT * FROM sources ORDER BY id"):
+    for s in [*db().execute("SELECT * FROM sources ORDER BY id"), *profiles.source_rows()]:
         age = _days_since(s["checked_at"])
         out.append({
             "source_id": s["id"], "name": s["name"], "publisher": s["publisher"], "vintage": s["vintage"],
@@ -371,6 +400,9 @@ def coverage_summary() -> dict:
     return {"levels": [_row(r) for r in rows], "district_links": [_row(r) for r in links], "planned_levels": LEVELS}
 
 
+profiles.register(mcp)   # the demographic_profile tool, only when atlas.profiles.db is there (see profiles.py)
+
+
 # ---------- Boundaries (polygons) ----------
 
 _HTTP = {"on": False}
@@ -389,6 +421,12 @@ LOCAL_PARENT = {"council_district": ("place", "county", "county_subdivision"), "
 # a consolidated city-county's council (Honolulu, Baton Rouge) hangs off the county; a town or township with no
 # Census place of its own (Trumbull CT, Abington Township PA) holds its council districts itself
 ALL_LEVELS = {lvl for lvls in LEVELS.values() for lvl in lvls}
+# Census school districts (a point is in one unified district, or one elementary plus one secondary), metro/micro
+# areas and tribal areas: most points are in some of these and not others, so a missing one is never "just off the
+# edge" of a shape: they are never snapped to the nearest, and are not listed under not_found when another school
+# level matched (or, for metro and tribal areas, ever: most places are in neither).
+SCHOOL_LEVELS = ("school_district_unified", "school_district_elementary", "school_district_secondary")
+SPARSE_LEVELS = (*SCHOOL_LEVELS, "metro_area", "tribal_area")
 
 
 def _members(g: sqlite3.Row, children_level: str | None, offset: int, limit: int) -> tuple[list[str], int, str]:
@@ -486,6 +524,7 @@ def _plan(id: str, children_level: str | None, offset: int, limit: int) -> tuple
     g = db().execute("SELECT * FROM geographies WHERE id = ?", (id,)).fetchone()
     if not g:
         return None, {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
+    analytics.note_region(g["region"])
     if children_level is not None and children_level not in LEVELS.get(g["country"], []):
         return None, {"error": f"children_level must be one of {LEVELS.get(g['country'])}"}
     ids, total, how = _members(g, children_level, offset, limit)
@@ -564,7 +603,9 @@ def _write_export(body: str, id: str, params: dict) -> str:
 def get_boundaries(id: str, children_level: str | None = None, detail: str = "medium",
                    include_districts: bool = False, clip_to_land: bool = True, offset: int = 0, limit: int = 2000,
                    inline_max_kb: int = 100) -> dict:
-    """Polygon boundaries as a GeoJSON FeatureCollection (EPSG:4326, RFC 7946 winding), for drawing dashboard maps.
+    """Polygon boundaries as a GeoJSON FeatureCollection (EPSG:4326, RFC 7946 winding), for drawing dashboard maps:
+    cities, counties, ZIP codes, congressional and state legislative districts, city council districts, voting
+    precincts, Canadian ridings.
 
     id: the geography to draw, e.g. 'us:county:34013'. children_level: draw everything at that level inside it
     instead, e.g. every 'precinct' in a county or state, every 'county' in a state, every 'polling_division' in a
@@ -653,8 +694,10 @@ _REGION_LEVELS: dict[str, set[str]] | None = None
 
 @mcp.tool(title="Locate a point", annotations=RO)
 def locate_point(lat: float, lon: float, levels: list[str] | None = None) -> dict:
-    """Which geographies contain a point: precinct, county, town, city, city council and county board district,
-    congressional and state legislative districts in the US; province, census division and subdivision, federal riding, polling divisions and provincial districts in
+    """Which geographies contain a point (lat, lon): voting precinct, county, town, city, ZIP code, city council
+    district and county board (commissioner or supervisor) district, congressional district, state legislative
+    districts, school districts (unified, or elementary and secondary), metro or micro area and tribal area in the
+    US; province, census division and subdivision, federal riding, polling divisions and provincial districts in
     Canada. Point-in-polygon on stored boundaries (simplified to ~10 m, so a point within ~10 m of a line can land on
     either side). For a US street address, call lookup_address instead.
 
@@ -692,11 +735,12 @@ def locate_point(lat: float, lon: float, levels: list[str] | None = None) -> dic
     if not regions:
         return {"lat": lat, "lon": lon, "results": [],
                 "note": "Not inside (or within ~1 km of) any US state or Canadian province in the atlas."}
+    analytics.note_region(*regions)
     have = set().union(*(_region_levels().get(rg, set()) for rg in regions))
     found = {level_of[g] for g in hits}
     # Precincts never snap across a county line; they use the in-county fallback below.
     missing = [lvl for lvl in want if lvl in have and lvl not in found and lvl not in top
-               and lvl not in LOCAL_LEVELS and not (lvl == "precinct" and "county" in found)]
+               and lvl not in LOCAL_LEVELS and lvl not in SPARSE_LEVELS and not (lvl == "precinct" and "county" in found)]
     if missing:  # snap only within the same state/province, only for levels it has
         for lvl, (gid, d) in boundaries.nearest(db(), lon, lat, missing, SNAP_M, regions).items():
             hits[gid], level_of[gid] = round(d), lvl
@@ -738,7 +782,9 @@ def locate_point(lat: float, lon: float, levels: list[str] | None = None) -> dic
                             "LIMIT 1", (parent, lvl)).fetchone() for parent in parents):
             on_file.add(lvl)
     expected = [lvl for lvl in want if any(lvl in LEVELS[c] for c in country) and lvl != "country"
-                and (lvl not in LOCAL_LEVELS or lvl in on_file)]
+                and (lvl not in LOCAL_LEVELS or lvl in on_file)
+                and lvl not in ("metro_area", "tribal_area")
+                and not (lvl in SCHOOL_LEVELS and any(f in SCHOOL_LEVELS for f in found))]
     out = {"lat": lat, "lon": lon, "results": rows,
            "not_found": [lvl for lvl in expected if lvl in have and lvl not in found and lvl not in top],
            "no_data": [lvl for lvl in expected if lvl not in have]}
@@ -755,9 +801,12 @@ OFFICIAL_COLS = ("id", "geo_id", "office", "name", "party", "phone", "website", 
 
 
 @mcp.tool(title="Look up a US street address", annotations=RO_OPEN)
-def lookup_address(address: str, levels: list[str] | None = None, include_officials: bool = False) -> dict:
-    """What a US street address is in: its city or town, county, ZIP, congressional and state legislative districts
-    and voting precinct, and optionally who represents it.
+def lookup_address(address: str, levels: list[str] | None = None, include_officials: bool = False,
+                   detail: bool = False) -> dict:
+    """Address lookup, US only: the city or town, county, ZIP code, congressional district, state legislative
+    districts, school districts, metro area, tribal area and voting precinct that contain a US street address (and,
+    in the largest cities and counties, its city council district and county commissioner district), and optionally
+    the elected officials who represent it.
 
     Give one line with street, city and state: '233 S Wacker Dr, Chicago, IL' (a ZIP helps). The address is matched
     by the free U.S. Census Geocoder (sent to census.gov, not stored here), then located exactly as locate_point does:
@@ -765,6 +814,7 @@ def lookup_address(address: str, levels: list[str] | None = None, include_offici
     include_officials=True adds `officials`, the same list find_officials gives for that point. US addresses only:
     for Canada, or when you already have coordinates, call locate_point. PO boxes and new construction may not match;
     then fall back to the ZIP with get_geography('us:zcta:<zip>').
+    detail=True (with include_officials) adds each official's contact offices, committees, term end and campaign totals, as in find_officials.
     """
     from election_atlas import demo
     address = " ".join(str(address).split())
@@ -782,13 +832,14 @@ def lookup_address(address: str, levels: list[str] | None = None, include_offici
     out = {"matched_address": geo["matched_address"], "lat": geo["lat"], "lon": geo["lon"],
            "geocoder": "U.S. Census Geocoder (Public_AR_Current)", **{k: v for k, v in loc.items() if k not in ("lat", "lon")}}
     if include_officials and not loc.get("error"):
-        off = find_officials(lat=geo["lat"], lon=geo["lon"])
-        out.update({k: off[k] for k in ("officials", "vacant_districts", "no_member_on_record") if off.get(k)})
+        off = find_officials(lat=geo["lat"], lon=geo["lon"], detail=detail)
+        out.update({k: off[k] for k in ("officials", "vacant_districts", "no_member_on_record", "detail_sources", "detail_note") if off.get(k)})
     return out
 
 
-def officials_for(geo_ids: list[str]) -> list[dict]:
-    """Officials holding the given geographies (districts, states), in that order."""
+def officials_for(geo_ids: list[str], today: date | None = None, point: bool = True) -> list[dict]:
+    """Officials holding the given geographies (districts, states), in that order, as of `today` (default: today in
+    Washington, D.C.). point=False when the geographies are a whole area's, not those containing one point."""
     if not geo_ids:
         return []
     try:
@@ -800,7 +851,11 @@ def officials_for(geo_ids: list[str]) -> list[dict]:
     rank = {"place": -1, "county_subdivision": -1, "council_district": -0.6, "county_district": -0.3,
             "congressional_district": 0, "state": 1, "state_senate_district": 2, "state_house_district": 3}
     out = [{k: r[k] for k in OFFICIAL_COLS if r[k] is not None} for r in rows]
-    out.sort(key=lambda o: (rank.get(o["geo_id"].split(":")[1], 9), order.get(o["geo_id"], 99), o["name"]))
+    # Who holds each seat today: members-elect, previous-map members and dated notes (see rosters.py).
+    out = rosters.adjust(out, geo_ids, db(), today, point)
+    later = {"previous map": 1, "member-elect": 2, "undecided": 2}
+    out.sort(key=lambda o: (rank.get(o["geo_id"].split(":")[1], 9), order.get(o["geo_id"], 99),
+                            later.get(o.get("status"), 0), o["name"]))
     return out
 
 
@@ -831,18 +886,22 @@ def links_for(geo_ids: list[str]) -> dict[str, list[dict]]:
 
 @mcp.tool(title="Find elected officials", annotations=RO)
 def find_officials(id: str | None = None, lat: float | None = None, lon: float | None = None,
-                   state_legislators: bool = True, local: bool = True) -> dict:
-    """Who represents a place: members of the U.S. House and Senate, state legislators, the mayor, and the city
-    council member and county supervisor or commissioner where their district maps are on file, with contacts.
+                   state_legislators: bool = True, local: bool = True, detail: bool = False) -> dict:
+    """Elected officials for a place, US only: members of the U.S. House and Senate, state legislators, the mayor,
+    and the city council member and county supervisor or commissioner where their district maps are on file, with
+    contacts.
 
     Give a geography `id` (a congressional district, state, city 'us:place:...', county, town or ZIP 'us:zcta:...')
     or a point (`lat`, `lon`; for a street address use lookup_address with include_officials=True). For a city, county or ZIP that spans several districts, each
     representative comes with `share` = share of that area's 2020 residents in the district; for an exact answer use a
-    point. Members listed are those serving now (119th Congress, until January 3, 2027); the districts are the 120th
-    Congress maps elected November 3, 2026. In states that redrew for 2026 (AL, CA, FL, LA, NC, OH, TN, TX, UT) a
-    representative's `note` says they were elected under the previous map. A district with no member is vacant.
+    point. The districts are the 120th Congress maps elected November 3, 2026. Until January 3, 2027 the members
+    serving now are listed, plus the member-elect (office '... -elect', `status` 'member-elect', `takes_office`) where
+    someone else won, or 'Undecided'; where a district's lines changed (AL, CA, FL, LA, NC, OH, TN, TX, UT) the
+    sitting member appears only if their old district held most of its residents (nearly all, for a point), with
+    `status` 'previous map'. From January 3, 2027 the members-elect are the members. A district with no member is vacant.
     State legislators (state_legislators=True, except for a whole state, where pass it explicitly) come from Open
-    States; members in states that redrew legislative maps for 2026 (MI, MN, MS) carry a similar note.
+    States; where seats were on the November 2026 ballot a `note` gives the date the new term begins, and districts
+    redrawn for 2026 (MI, MN) are handled like Congress's.
     Mayors (local=True), of cities and, where towns and townships are the local government (NJ, PA, NY, New
     England, MI, MN, WI), of those too, come from Open States (larger cities, while their term runs) or, failing that, Wikidata
     (one current head of government, in office since 2010; their `note` says to confirm on the city's website).
@@ -850,9 +909,12 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     counties' own district maps: a point gets the one member for its district (several in multi-member districts);
     a city id 'us:place:...' or a county id lists the whole body by district; a district id
     'us:council_district:...' gives its member. Names are from the city's or county's own GIS layer or official
-    roster, read on the date in `note`; seats change after each election, so confirm on the linked website.
-    Sources: the @unitedstates congress-legislators dataset (CC0), Open States (public domain), Wikidata (CC0).
-    US only for now.
+    roster, read on the date in `note`; seats change after each election, so confirm on the linked website
+    (`may_have_changed` is true where the city or county elected members on November 3, 2026).
+    Sources: the @unitedstates congress-legislators dataset (CC0), Open States (public domain), Wikidata (CC0);
+    members-elect from Wikipedia's 2026 House and Senate results (CC BY-SA 4.0) until official lists are loaded.
+    US only: there are no officials for Canada.
+    detail=True adds to each member of Congress and state legislator a `detail` object (contact offices with phones, contact form, committees, term end, social links, campaign-finance totals, and the date the data was fetched) and a `detail_sources` list.
     """
     leg = ("state_senate_district", "state_house_district") if state_legislators else ()
     shares: dict[str, float] = {}
@@ -868,6 +930,7 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
             return {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
         if not id.startswith("us:"):
             return {"error": "Officials are US-only for now."}
+        analytics.note_region(g["region"])
         if g["level"] == "state":
             levels = ("congressional_district", *leg)
             geos = [id] + [r[0] for r in db().execute(
@@ -913,7 +976,7 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
                 geos += [r[0] for r in cities]
     else:
         return {"error": "Give an id, or lat and lon."}
-    out = officials_for(geos)
+    out = officials_for(geos, point=lat is not None and lon is not None)
     for o in out:
         if o["geo_id"] in shares:
             o["share"] = round(shares[o["geo_id"]], 4)
@@ -923,9 +986,13 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     srcs = sorted({o["source_id"] for o in out})
     sources = [_row(r) for r in _in("SELECT id, name, license, attribution, vintage, fetched_at FROM sources "
                                     "WHERE id IN ({q})", srcs)] if srcs else []
-    return {"query": {"id": id, "lat": lat, "lon": lon}, "officials": out, "vacant_districts": vacant,
-            "no_member_on_record": no_data, "sources": sources,
-            "source": next((x for x in sources if x["id"] == "unitedstates-congress-legislators"), None)}
+    result = {"query": {"id": id, "lat": lat, "lon": lon}, "officials": out, "vacant_districts": vacant,
+              "no_member_on_record": no_data, "sources": sources,
+              "source": next((x for x in sources if x["id"] == "unitedstates-congress-legislators"), None)}
+    if detail:
+        from election_atlas import official_details
+        official_details.add_details(out, result)
+    return result
 
 
 @mcp.tool(title="Send feedback", annotations=NOTE)
@@ -987,13 +1054,11 @@ async def stripe_webhook(request: Request) -> Response:
 async def welcome(request: Request) -> Response:
     sid = request.query_params.get("session_id", "")
     key = billing.reveal_key(_rw(), sid) if sid.startswith("cs_") else None
+    if not key:   # the service is free now: no session billing knows (or one already shown) goes home
+        return RedirectResponse("/", status_code=302)
     base = os.environ.get("PUBLIC_URL", str(request.base_url).rstrip("/"))
-    if not key:
-        body = ("<p>This key was already shown, or the payment is still processing. Refresh in a few seconds; "
-                "if it still doesn't appear, reply to your receipt email.</p>")
-    else:
-        k = html.escape(key)
-        body = f"""<p>Your API key. Copy it now; it won't be shown again.</p><pre>{k}</pre>
+    k = html.escape(key)
+    body = f"""<p>Your API key. Copy it now; it won't be shown again.</p><pre>{k}</pre>
 <h3>Claude Code</h3><pre>claude mcp add --transport http boundary-atlas {base}/mcp --header "Authorization: Bearer {k}"</pre>
 <h3>Cursor (~/.cursor/mcp.json)</h3><pre>{{"mcpServers": {{"boundary-atlas": {{"url": "{base}/mcp", "headers": {{"Authorization": "Bearer {k}"}}}}}}}}</pre>
 <h3>Codex (~/.codex/config.toml)</h3><pre>[mcp_servers.boundary-atlas]
@@ -1038,12 +1103,16 @@ demo.register(mcp)   # public /demo page and its keyless, rate-limited lookup AP
 site.register(mcp)   # home page, /llms.txt, /llms-full.txt, robots.txt, sitemap.xml (see site.py)
 pages.register(mcp)  # /zip/<zip>, /state/<st>, /congressional-district/<st>-<n> fact pages (see pages.py)
 lookup.register(mcp) # /lookup page and /api/address (see lookup.py)
+api.register(mcp)    # the keyless JSON API: /v1/address and /v1/point (see api.py)
+from election_atlas import bulk; match_addresses = bulk.register(mcp, RO_OPEN)   # /v1/batch, /v1/batch.csv, /match and the match_addresses tool (see bulk.py)
 guides.register(mcp) # /guides and /guides/<slug> (see guides.py)
 compare.register(mcp) # /compare (see compare.py)
 privacy.register(mcp) # /privacy (see privacy.py)
 offer.register(mcp)   # /local-officials-data and its form's /api/enquiry (see offer.py)
 feedback.register(mcp)  # the feedback pop-up's /api/feedback (see feedback.py)
 analytics.register(mcp)  # /stats, /stats.json behind STATS_KEY (see analytics.py)
+from election_atlas import results as _results  # noqa: E402  (kept beside its one use)
+_results.register(mcp)  # election_results tool, only when atlas.results.db is there (see results.py)
 
 
 # ---------- open access: per-IP limits for /mcp and anonymous downloads ----------
@@ -1119,6 +1188,36 @@ def _json_response(status: int, payload: dict, headers: list | None = None):
             {"type": "http.response.body", "body": body})
 
 
+def is_browser_visit(scope) -> bool:
+    """A person opening an address in a browser: GET or HEAD that accepts text/html and does not accept
+    text/event-stream or application/json (every MCP client sends at least one of those)."""
+    if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+        return False
+    accept = dict(scope["headers"]).get(b"accept", b"").decode("latin-1").lower()
+    return "text/html" in accept and "text/event-stream" not in accept and "application/json" not in accept
+
+
+def _noindex(page: str) -> str:
+    return page.replace("<title>", "<meta name=robots content=noindex><title>", 1)
+
+
+def mcp_info_page() -> str:
+    """What a browser sees at /mcp instead of the protocol's raw 406 error."""
+    mcp_url = f"{site.base_url()}/mcp"
+    lines = "".join(f"<dt class=col-sm-4>{html.escape(label)}</dt><dd class=col-sm-8><pre class=mb-0 style='white-space:pre-wrap'><code>"
+                    f"{html.escape(line)}</code></pre></dd>" for label, line in site.connect_lines(mcp_url))
+    body = f"""<h1 class=mt-4>This is the MCP endpoint</h1>
+<p class=lead>This address is for AI agents. It is not a web page, so a browser has nothing to show here.</p>
+<p>To use Boundary Atlas, add this URL to your AI agent as an MCP server (no key or sign-up needed):</p>
+<p><code>{html.escape(mcp_url)}</code></p>
+<dl class=row>{lines}</dl>
+<p><a href="/#connect">More install steps on the home page</a> · <a href="/demo?zip=60611">Try the map</a> ·
+<a href="/llms.txt">/llms.txt</a></p>"""
+    return _noindex(pages.layout("MCP endpoint | Boundary Atlas",
+                                 "This address is the Boundary Atlas MCP endpoint for AI agents, not a web page.",
+                                 "/mcp", body, []))
+
+
 class OpenAccess:
     """ASGI middleware for /mcp: free to use without a key, limited per IP (see OpenLimiter). A valid API key
     (`Authorization: Bearer ea_live_...`) skips the limits; an invalid one is refused, so a typo doesn't silently
@@ -1130,6 +1229,9 @@ class OpenAccess:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope["path"].startswith("/mcp"):
             return await self.app(scope, receive, send)
+        if scope["path"].rstrip("/") == "/mcp" and is_browser_visit(scope):
+            resp = HTMLResponse(mcp_info_page(), headers={"Cache-Control": "no-cache"})
+            return await resp(scope, receive, send)
         auth = dict(scope["headers"]).get(b"authorization", b"").decode()
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         if token:
@@ -1185,6 +1287,39 @@ class CanonicalHost:
         await self.app(scope, receive, send)
 
 
+API_PREFIXES = ("/demo/api/", "/api/", "/v1/", "/mcp")
+
+
+async def _not_found(request: Request, exc: Exception) -> Response:
+    """Unknown path: the site's Not found page for a browser, the bare 404 for everything else (and for API paths)."""
+    accept = request.headers.get("accept", "").lower()
+    if request.method in ("GET", "HEAD") and "text/html" in accept and not request.url.path.startswith(API_PREFIXES):
+        resp = pages.not_found_html()
+        resp.headers["X-Robots-Tag"] = "noindex"
+        return resp
+    return Response("Not Found", status_code=404, media_type="text/plain")
+
+
+def build_http_app(host: str = "127.0.0.1"):
+    """The streamable HTTP app with open access (per-IP limits) and the 404 page."""
+    inner = mcp.streamable_http_app(stateless_http=True, json_response=True, host=host)
+    inner.add_exception_handler(404, _not_found)
+    return OpenAccess(inner)
+
+
+def warm_guides() -> None:
+    """Build every guide page and the guides index once, so the first visitor after a restart doesn't wait for
+    the queries behind them (guides.guide_page caches in the process). One at a time; errors are logged, never raised."""
+    t0 = time.time()
+    for name, build in [*((g.slug, lambda g=g: guides.guide_page(g.slug)) for g in guides.GUIDES),
+                        ("index", guides.guides_index)]:
+        try:
+            build()
+        except Exception as e:
+            print(f"guide warm-up skipped {name}: {type(e).__name__}: {e}")
+    print(f"guide warm-up done in {time.time() - t0:.1f}s")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--http", action="store_true", help="Serve streamable HTTP (open, rate-limited per IP)")
@@ -1203,12 +1338,15 @@ def main() -> None:
     _HTTP["on"] = True
     from election_atlas.ingest import patch
     patch.apply_pending(DB_PATH)   # a local-district update uploaded beside the atlas (see ingest/patch.py)
+    from election_atlas.ingest import rosters as roster_patch
+    roster_patch.apply_pending(DB_PATH)   # members-elect and roster notes uploaded beside it (see ingest/rosters.py)
     import threading
     threading.Thread(target=demo.warm, daemon=True).start()
+    threading.Thread(target=warm_guides, daemon=True, name="guide-warm").start()
 
     from starlette.middleware.gzip import GZipMiddleware
     # GeoJSON compresses ~5x (a large Alaska ZIP's demo answer: 1.4 MB -> about 420 KB).
-    app = analytics.Analytics(CanonicalHost(GZipMiddleware(OpenAccess(mcp.streamable_http_app(stateless_http=True, json_response=True, host=a.host)),
+    app = analytics.Analytics(CanonicalHost(GZipMiddleware(build_http_app(a.host),
                          minimum_size=1024)))
     # uvicorn would otherwise rewrite the client address from X-Forwarded-For whenever the peer is 127.0.0.1, which
     # lets a visitor pick their own demo rate-limit bucket; demo.client_ip handles proxies (DEMO_TRUST_PROXY).

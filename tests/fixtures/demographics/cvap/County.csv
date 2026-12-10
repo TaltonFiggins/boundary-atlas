@@ -1,0 +1,14 @@
+geoname,lntitle,geoid,lnnumber,tot_est,tot_moe,adu_est,adu_moe,cit_est,cit_moe,cvap_est,cvap_moe
+"Essex County, New Jersey",Total,0500000US34013,1,863002,0,659359,103,732910,4940,544911,4026
+"Essex County, New Jersey",Not Hispanic or Latino,0500000US34013,2,645832,0,504430,102,574430,3161,442380,2621
+"Essex County, New Jersey",American Indian or Alaska Native Alone,0500000US34013,3,1120,227,825,185,1008,235,718,201
+"Essex County, New Jersey",Asian Alone,0500000US34013,4,52976,740,42073,402,40805,1020,30662,815
+"Essex County, New Jersey",Black or African American Alone,0500000US34013,5,319183,1495,244958,1201,282320,3122,214265,2429
+"Essex County, New Jersey",Native Hawaiian or Other Pacific Islander Alone,0500000US34013,6,221,83,194,81,219,83,192,81
+"Essex County, New Jersey",White Alone,0500000US34013,7,252111,33,204309,33,231146,2034,185469,1799
+"Essex County, New Jersey",American Indian or Alaska Native and White,0500000US34013,8,1267,227,1001,185,1232,211,975,167
+"Essex County, New Jersey",Asian and White,0500000US34013,9,5281,741,2101,409,5124,747,1964,407
+"Essex County, New Jersey",Black or African American and White,0500000US34013,10,8489,1216,5358,1058,7835,1186,4821,997
+"Essex County, New Jersey",American Indian or Alaska Native and Black or African American,0500000US34013,11,1400,382,1190,329,1303,358,1093,296
+"Essex County, New Jersey",Remainder of Two or More Race Responses,0500000US34013,12,3792,745,2423,519,3440,594,2219,444
+"Essex County, New Jersey",Hispanic or Latino,0500000US34013,13,217166,0,154929,0,158476,3165,102531,2609

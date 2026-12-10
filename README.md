@@ -178,6 +178,125 @@ address found by the rule above is one of Cloudflare's, the visitor is the one `
 Leave it unset when visitors connect directly, or they could pick their own rate-limit bucket. The server also runs
 uvicorn with `proxy_headers=False`, so no other layer rewrites the client address. Run tests with `uv run pytest`.
 
+## JSON API (`/v1/address`, `/v1/point`)
+
+For code that wants one HTTP call instead of MCP ([`api.py`](src/election_atlas/api.py)). No key, no sign-up.
+
+```bash
+curl -s https://boundarymcp.com/v1/address -H 'content-type: application/json' \
+  -d '{"address": "233 S Wacker Dr, Chicago, IL 60606", "officials": true}'
+curl -s 'https://boundarymcp.com/v1/point?lat=41.8786&lon=-87.6362&officials=1'
+```
+
+- **`/v1/address`**: a US street address in, every district that contains it out. POST a JSON object, or GET with
+  `?address=` for a test in a browser or with curl.
+- **`/v1/point`**: the same answer for `lat` and `lon` (US and Canada).
+- **`officials=1`** adds the people who hold the seats (US only). **`levels`** (comma separated) narrows the districts.
+- Both call the functions behind the `lookup_address`, `locate_point` and `find_officials` tools and rearrange the
+  answer; nothing is computed twice.
+
+The answer:
+- `districts`: one entry per containing area, with the atlas `id`, `level`, `name`, `full_name`, `code`, `region`,
+  `vintage`, `source_id`, and `ocd_id` where one can be given exactly;
+- `not_found`, `no_data`, `not_on_file`: levels with no answer (`not_on_file`: no council or board map for this city
+  or county);
+- with `officials=1`: `officials` (`name`, `office`, `party` where held, `district_id`, `ocd_id`, `phone`, `links`,
+  `source_id`, `reviewed`), `vacant_districts`, `no_member_on_record`;
+- `sources` (name, publisher, licence, attribution, vintage, `fetched_at`) and `notes`.
+
+Errors are JSON with an `error` sentence: 400 (bad input), 404 (the Census Geocoder found no match), 429 (limit, with
+`Retry-After`), 502 (the geocoder didn't answer). Every answer carries `Access-Control-Allow-Origin: *`.
+
+**Open Civic Data ids.** The atlas stores none, so `ocd_id` is made by the published naming rule and was checked
+against the published list ([opencivicdata/ocd-division-ids](https://github.com/opencivicdata/ocd-division-ids),
+`identifiers/country-us.csv`):
+- always: states, DC, Puerto Rico and congressional districts;
+- state legislative districts, except Massachusetts and Vermont (named districts the list doesn't fully hold);
+- counties, Louisiana parishes and Puerto Rico municipios; not Alaska's boroughs, Connecticut's planning regions or
+  independent cities;
+- incorporated places that the list holds for the same Census GEOID; not Census-designated places;
+- city council and county board districts only where the districts on file are exactly the set the list publishes
+  for that city or county; left out everywhere else;
+- never: towns and townships, ZIP codes, precincts.
+
+[`ocd_ids.json`](src/election_atlas/ocd_ids.json) holds the exceptions and the matched cities and counties. After a
+rebuild of the atlas or a new wave of local districts, regenerate and re-check it:
+
+```bash
+uv run python scripts/build_ocd_tables.py --csv data/cache/ocd-division-ids-us.csv          # rewrite and check
+uv run python scripts/build_ocd_tables.py --csv data/cache/ocd-division-ids-us.csv --check  # check only
+```
+
+**Limits and privacy.** Per IP address, the same numbers as the lookup page's `/api/address`: `LOOKUP_PER_MINUTE`
+(10), `LOOKUP_PER_DAY` (300), 2 at once, with the client address read by the `DEMO_TRUST_PROXY` rule. The address,
+the coordinates, the query string and the caller's IP are not stored or logged: the analytics count each call per
+day (`api_v1_address`, `api_v1_point`), and uvicorn's access-log line for these paths is cut down to method, path and
+status. A GET still puts the address in a URL that a proxy in front of the server can record, so the docs tell people
+to POST real addresses.
+
+Docs for people: `/guides/address-to-districts-and-officials-json-api` and, for those replacing Google's
+`representativeInfoByAddress`, `/guides/google-civic-representatives-api-replacement`.
+
+### Matching a list (`/v1/batch`, `/v1/batch.csv`, `/match`, `match_addresses`)
+
+The same lookup for a whole list ([`bulk.py`](src/election_atlas/bulk.py)): an association's members, a supporter
+file, a CRM export.
+
+```bash
+# JSON rows in, one answer per row out
+curl -s https://boundarymcp.com/v1/batch -H 'content-type: application/json' \
+  -d '{"officials": true, "rows": [{"id": "m-1", "address": "233 S Wacker Dr, Chicago, IL 60606"},
+                                   {"id": "m-2", "lat": 30.276442, "lon": -97.739754}]}'
+# a CSV file in, the same file out with columns added
+curl -s 'https://boundarymcp.com/v1/batch.csv?address=Address&officials=1' \
+  -H 'content-type: text/csv' --data-binary @members.csv -o members-matched.csv
+```
+
+- **`POST /v1/batch`**: a JSON list of rows, or `{"rows": [...], "levels": [...], "officials": true}`. A row is an
+  address on one line, `{"address": ...}`, `{"street", "city", "state", "zip"}` or `{"lat", "lon"}`, with an optional
+  `id` that is echoed back. The answer is `results` (one entry per row, in order: `index`, `id`, `status`, then what
+  `/v1/address` returns), then `summary`, `sources` and `notes`. `status` is `matched`, `no_match`, `bad_input` or
+  `error` (the geocoder didn't answer; send the row again). The answer is streamed, so `summary` comes last.
+- **`POST /v1/batch.csv`**: the CSV file as the request body. `address=` names the one address column, or `street=`,
+  `city=`, `state=` and `zip=` name the parts, each by its header or its number counting from 1; columns called
+  Address, City, State and ZIP are found without being named. The file comes back with `match_status`, `match_note`,
+  `matched_address`, `lat`, `lon` and, per level, `<level>_name` and `<level>_id` (with `officials=1` also
+  `<level>_official` and `<level>_office`). The caller's own columns come back as sent.
+- **`/match`**: a page that does the CSV call with a file picker and shows the counts.
+- **`match_addresses`**: the MCP tool, up to 50 rows a call, the same answer per row.
+
+**Geocoding.** Fewer than `BATCH_GEOCODER_MIN` (200) addresses go to the Census single-address geocoder one after
+another (about 0.2 s each; 25 rows took 5 s end to end when measured). Longer lists go to the Census batch geocoder
+in files of `BATCH_GEOCODER_CHUNK` (500); if a file fails its rows fall back to single calls. Never more than
+`BATCH_AT_ONCE` (2) requests to the Census Bureau are in flight from batch work, across all callers. Set
+`BATCH_GEOCODER_MIN` above `BATCH_MAX_ROWS` to never use the batch geocoder.
+
+**Limits**, each an environment variable, per IP address and apart from the single-lookup limits:
+
+| Variable | Default | What it limits |
+| --- | --- | --- |
+| `BATCH_MAX_ROWS` | 1,000 | rows in one request |
+| `BATCH_MAX_BYTES` | 2,000,000 | size of one request body |
+| `BATCH_ROWS_PER_DAY` | 5,000 | rows in any 24 hours (the tool draws on the same allowance; unanswered rows are given back) |
+| `BATCH_PER_MINUTE` | 6 | requests a minute |
+| `BATCH_PER_DAY` | 200 | requests a day; one at a time per IP address |
+| `BATCH_AT_ONCE` | 2 | batches running at once across all callers (a third gets 503) |
+| `BATCH_MAX_SECONDS` | 900 | the longest one batch may run before it is cut off |
+
+Past a per-IP limit the answer is 429 with a JSON `error` that names the limit and points to `/local-officials-data`.
+
+**Privacy.** A list is read into memory, answered as a stream and dropped: nothing from it is written to disk,
+logged, cached or counted. Only each row's address fields go to the Census geocoder; ids and other columns never
+leave. The CSV travels as the raw request body (a multipart form would be spooled to a temporary file). The
+access-log line for these paths keeps method, path and status; the analytics record only that a batch ran and its
+row count (`batch`, `batch_rows` in `/stats.json`). `/match` sends no analytics event of its own.
+
+**CSV safety.** The size cap is checked before the body is read and while it arrives. Any encoding is read (UTF-8,
+else Windows-1252, else Latin-1). Ragged rows are padded to one width. Cells this server adds that begin with `=`,
+`+`, `-` or `@` get a leading apostrophe (plain numbers are left alone); the caller's own cells are returned as sent.
+
+Docs for people: `/guides/match-address-list-to-districts-and-officials`.
+
 ## Access and limits
 
 `/mcp` is open: no key, no sign-up. Limits are per IP address, kept in memory per process:
@@ -278,7 +397,7 @@ No key needed. The MCP endpoint is `https://boundarymcp.com/mcp`.
 - **Cursor:** [plugins/cursor/mcp.json](plugins/cursor/mcp.json) into `~/.cursor/mcp.json`.
 - **Codex:** [plugins/codex/config.toml](plugins/codex/config.toml) appended to `~/.codex/config.toml`.
 - **Claude app (claude.ai or desktop):** Settings → Connectors → Add custom connector, with the URL above.
-- **ChatGPT (developer mode):** add a custom connector with the URL above and no authentication.
+- **ChatGPT (on the web):** Plugins → the plus button → Add custom MCP server, with the URL above as the Server URL and No authentication.
 
 ## Licence
 

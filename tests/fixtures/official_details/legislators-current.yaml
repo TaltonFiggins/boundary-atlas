@@ -1,0 +1,65 @@
+- id:
+    bioguide: O000174
+    lis: S414
+    fec:
+    - H8GA06195
+    - S8GA00180
+    opensecrets: N00040675
+    govtrack: 456857
+    wikipedia: Jon Ossoff
+    wikidata: Q28839536
+    ballotpedia: Jon Ossoff
+    votesmart: 176134
+    google_entity_id: kg:/g/11g6njlbw2
+    pictorial: 13342
+  name:
+    first: Jon
+    last: Ossoff
+    official_full: Jon Ossoff
+  bio:
+    gender: M
+    birthday: '1987-02-16'
+  terms:
+  - type: sen
+    start: '2021-01-20'
+    end: '2027-01-03'
+    state: GA
+    class: 2
+    party: Democrat
+    state_rank: senior
+    address: 317 Hart Senate Office Building Washington DC 20510
+    office: 317 Hart Senate Office Building
+    phone: 202-224-3521
+    url: https://www.ossoff.senate.gov
+    contact_form: https://www.ossoff.senate.gov/contact-us/
+- id:
+    bioguide: B001323
+    fec:
+    - H2AK01083
+    govtrack: 456970
+    opensecrets: N00049408
+    wikipedia: Nick Begich III
+    wikidata: Q113676482
+    google_entity_id: kg:/g/11tc3qp2lx
+    votesmart: 207684
+    ballotpedia: Nicholas Begich
+  name:
+    first: Nicholas
+    middle: Joseph
+    last: Begich
+    suffix: III
+    official_full: Nicholas J. Begich III
+  bio:
+    gender: M
+    birthday: '1977-10-21'
+  terms:
+  - type: rep
+    start: '2025-01-03'
+    end: '2027-01-03'
+    state: AK
+    district: 0
+    party: Republican
+    address: 153 Cannon House Office Building Washington DC 20515-0200
+    office: 153 Cannon House Office Building
+    phone: 202-225-5765
+    url: https://begich.house.gov

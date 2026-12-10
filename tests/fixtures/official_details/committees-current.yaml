@@ -1,0 +1,150 @@
+- type: house
+  name: House Committee on Natural Resources
+  url: https://naturalresources.house.gov/
+  minority_url: https://republicans-naturalresources.house.gov/
+  thomas_id: HSII
+  house_committee_id: II
+  subcommittees:
+  - name: Energy and Mineral Resources
+    thomas_id: '06'
+    address: 1333 LHOB; Washington, DC 20515
+    phone: (202) 225-9297
+  - name: Oversight and Investigations
+    thomas_id: '15'
+    address: 1330 LHOB; Washington, DC 20515
+    phone: (202) 225-0500
+  address: 1324A LHOB; Washington, DC 20515-6201
+  phone: (202) 225-2761
+  jurisdiction: The House Committee on Natural Resources considers legislation about
+    American energy production, mineral lands and mining, fisheries and wildlife,
+    public lands, oceans, Native Americans, irrigation and reclamation.
+  jurisdiction_source: https://naturalresources.house.gov/about/
+  youtube_id: UCB6LGE5-_i-xxtZxk1_SeTg
+- type: house
+  name: House Committee on Transportation and Infrastructure
+  url: https://transportation.house.gov/
+  minority_url: https://republicans-transportation.house.gov/
+  thomas_id: HSPW
+  house_committee_id: PW
+  subcommittees:
+  - name: Aviation
+    thomas_id: '05'
+    address: 2165 RHOB; Washington, DC 20515
+    phone: (202) 225-9446
+  - name: Coast Guard and Maritime Transportation
+    thomas_id: '07'
+    address: 2165 RHOB; Washington, DC 20515
+    phone: (202) 225-9446
+  - name: Railroads, Pipelines, and Hazardous Materials
+    thomas_id: '14'
+    address: 2165 RHOB; Washington, DC 20515
+    phone: (202) 225-9446
+  address: 2165 RHOB; Washington, DC 20515-6256
+  phone: (202) 225-9446
+  jurisdiction: 'The Transportation and Infrastructure Committee has jurisdiction
+    over all modes of transportation: aviation, maritime and waterborne transportation,
+    highways, bridges, mass transit, and railroads. The Committee also has jurisdiction
+    over other aspects of our national infrastructure, such as clean water and waste
+    water management, the transport of resources by pipeline, flood damage reduction,
+    the management of federally owned real estate and public buildings, the development
+    of economically depressed rural and urban areas, disaster preparedness and response,
+    and hazardous materials transportation.'
+  jurisdiction_source: https://transportation.house.gov/about/history.htm
+  youtube_id: UChc8bTPtZgTZDDLJ6UWJgxA
+- type: house
+  name: House Committee on Science, Space, and Technology
+  url: https://science.house.gov/
+  minority_url: https://republicans-science.house.gov/
+  thomas_id: HSSY
+  house_committee_id: SY
+  subcommittees:
+  - name: Energy
+    thomas_id: '20'
+    address: 2321 RHOB; Washington, DC 20515
+    phone: (202) 225-6371
+  - name: Investigations and Oversight
+    thomas_id: '21'
+    address: 2321 RHOB; Washington, DC 20515
+    phone: (202) 225-6371
+  - name: Environment
+    thomas_id: '18'
+    address: 2321 RHOB; Washington, DC 20515
+    phone: (202) 225-6371
+  address: 2321 RHOB; Washington, DC 20515-6301
+  phone: (202) 225-6371
+  jurisdiction: The Committee on Science, Space, and Technology has a jurisdiction
+    over a range of matters related to energy research and development, federally
+    owned or operated non-military energy laboratories, astronautical research and
+    development, civil aviation, environmental research and development; marine research,
+    and more. The Committee oversees the National Institute of Standards and Technology,
+    National Aeronautics and Space Administration, National Science Foundation, and
+    National Weather Service. It also reviews laws, programs, and Government activities
+    relating to non-military research and development to report back to the House.
+  jurisdiction_source: https://science.house.gov/about/jurisdiction
+  youtube_id: UCtoUE3dJ-mLUo5dwGs7hXOw
+- type: senate
+  name: Senate Select Committee on Intelligence
+  url: http://www.intelligence.senate.gov/
+  thomas_id: SLIN
+  senate_committee_id: SLIN
+  wikipedia: United States Senate Select Committee on Intelligence
+  jurisdiction: The Senate Committee on Intelligence was created to study the intelligence
+    activities and programs of the United States Government and report to the Senate
+    concerning such intelligence activities and programs. The Committee is also responsible
+    for proposing legislation and providing legislative oversight to ensure that intelligence
+    activities of the United States are in conformity with the Constitution and the
+    law.
+  jurisdiction_source: https://www.intelligence.senate.gov/about
+  subcommittees: []
+- type: senate
+  name: Senate Committee on Appropriations
+  url: http://www.appropriations.senate.gov/
+  thomas_id: SSAP
+  senate_committee_id: SSAP
+  subcommittees:
+  - name: Energy and Water Development
+    thomas_id: '22'
+    wikipedia: United States Senate Appropriations Subcommittee on Financial Services
+      and General Government
+  - name: Department of Interior, Environment, and Related Agencies
+    thomas_id: '17'
+    wikipedia: United States Senate Appropriations Subcommittee on Interior, Environment,
+      and Related Agencies
+  - name: Military Construction, Veterans Affairs, and Related Agencies
+    thomas_id: '19'
+    wikipedia: United States Senate Appropriations Subcommittee on Military Construction,
+      Veterans Affairs, and Related Agencies
+  - name: Agriculture, Rural Development, Food and Drug Administration, and Related
+      Agencies
+    thomas_id: '01'
+    wikipedia: United States Senate Appropriations Subcommittee on Agriculture, Rural
+      Development, Food and Drug Administration, and Related Agencies
+  - name: Legislative Branch
+    thomas_id: 08
+    wikipedia: United States Senate Appropriations Subcommittee on Legislative Branch
+  wikipedia: United States Senate Committee on Appropriations
+  jurisdiction: The Senate Committee on Appropriations is responsible for legislation
+    allocating federal funds prior to expenditure from the treasury. Appropriations
+    are generally limited to the levels set by the Budget Resolution drafted by the
+    Senate Committee on the Budget. The Committee is also responsible for supplemental
+    spending bills, which are sometimes needed in the middle of a fiscal year to compensate
+    for emergency expenses.
+  jurisdiction_source: https://www.appropriations.senate.gov/about/jurisdiction
+- type: senate
+  name: Senate Committee on Rules and Administration
+  url: http://www.rules.senate.gov/
+  thomas_id: SSRA
+  senate_committee_id: SSRA
+  rss_url: http://www.rules.senate.gov/public/?a=RSS.Feed
+  wikipedia: United States Senate Committee on Rules and Administration
+  jurisdiction: The Senate Committee on Rules and Administration has legislative jurisdiction
+    over the organization and operation of Congress. This includes matters such as
+    congressional rules and procedures, corruption, the relationship of Congress with
+    the other branches of government, and general administration of the Senate. The
+    Committee is also responsible for recommending improvements in organization and
+    operation with a view toward strengthening Congress, simplifying its operations,
+    improving its relationships with other branches of the United States Government,
+    and enabling it better to meet its responsibilities under the Constitution of
+    the United States.
+  jurisdiction_source: https://www.rules.senate.gov/public/index.cfm?p=PurposeJurisdiction
+  subcommittees: []

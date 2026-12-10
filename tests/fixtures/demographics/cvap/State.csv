@@ -1,0 +1,27 @@
+geoname,lntitle,geoid,lnnumber,tot_est,tot_moe,adu_est,adu_moe,cit_est,cit_moe,cvap_est,cvap_moe
+New Jersey,Total,0400000US34,1,9343806,0,7306166,348,8364998,11609,6433712,9618
+New Jersey,Not Hispanic or Latino,0400000US34,2,7244848,0,5805317,346,6746034,7390,5359606,6336
+New Jersey,American Indian or Alaska Native Alone,0400000US34,3,7000,590,5009,446,6512,561,4590,437
+New Jersey,Asian Alone,0400000US34,4,951740,2717,754232,1466,687348,4628,515086,3985
+New Jersey,Black or African American Alone,0400000US34,5,1173698,3993,915889,2715,1088153,4783,841556,3428
+New Jersey,Native Hawaiian or Other Pacific Islander Alone,0400000US34,6,2361,342,1798,274,2193,339,1676,274
+New Jersey,White Alone,0400000US34,7,4888745,33,4003635,33,4749014,4223,3878840,3416
+New Jersey,American Indian or Alaska Native and White,0400000US34,8,21621,774,16947,676,21427,770,16766,670
+New Jersey,Asian and White,0400000US34,9,73561,2710,34519,1540,70758,2656,32112,1500
+New Jersey,Black or African American and White,0400000US34,10,83267,3132,44939,2275,79561,2932,42137,2148
+New Jersey,American Indian or Alaska Native and Black or African American,0400000US34,11,9994,1196,7783,966,9871,1167,7663,947
+New Jersey,Remainder of Two or More Race Responses,0400000US34,12,32873,2182,20562,1585,31208,2059,19176,1501
+New Jersey,Hispanic or Latino,0400000US34,13,2098960,0,1500843,0,1618968,8541,1074107,6693
+Puerto Rico,Total,0400000US72,1,3234308,0,2712920,0,3192361,2415,2673746,2122
+Puerto Rico,Not Hispanic or Latino,0400000US72,2,33436,1984,28887,1567,30374,1844,26003,1440
+Puerto Rico,American Indian or Alaska Native Alone,0400000US72,3,45,49,46,49,43,49,44,49
+Puerto Rico,Asian Alone,0400000US72,4,2771,539,2341,449,1686,365,1337,283
+Puerto Rico,Black or African American Alone,0400000US72,5,4464,658,3882,596,4002,606,3444,547
+Puerto Rico,Native Hawaiian or Other Pacific Islander Alone,0400000US72,6,151,114,155,114,151,114,150,114
+Puerto Rico,White Alone,0400000US72,7,23253,1628,20124,1302,21789,1522,18726,1201
+Puerto Rico,American Indian or Alaska Native and White,0400000US72,8,10,16,11,16,11,16,10,16
+Puerto Rico,Asian and White,0400000US72,9,850,547,732,491,808,537,696,479
+Puerto Rico,Black or African American and White,0400000US72,10,571,250,394,213,568,250,389,213
+Puerto Rico,American Indian or Alaska Native and Black or African American,0400000US72,11,0,36,3,6,1,3,1,3
+Puerto Rico,Remainder of Two or More Race Responses,0400000US72,12,1328,452,1211,412,1309,454,1198,414
+Puerto Rico,Hispanic or Latino,0400000US72,13,3200874,1984,2684030,1567,3161989,3188,2647741,2719

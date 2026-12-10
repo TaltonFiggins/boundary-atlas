@@ -25,7 +25,9 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 
 TOOLS = ("search_geographies", "lookup_address", "get_geography", "list_children", "list_geographies",
          "related_geographies", "find_officials", "locate_point", "get_boundaries", "nearest_geographies", "data_freshness", "coverage_summary",
-         "send_feedback")
+         "match_addresses", "send_feedback")
+# Tools that exist only while their own data file sits beside the atlas (profiles.py, results.py).
+OPTIONAL_TOOLS = (("demographic_profile", "profiles"), ("election_results", "results"))
 REPO = "https://github.com/TaltonFiggins/boundary-atlas"
 BOOTSTRAP_PATH = "/assets/bootstrap-5.3.3.min.css"   # pages.BOOTSTRAP links it
 SUPPORT_CLICK_PATH = "/api/support-click"   # pinged when a visitor clicks a Support link; analytics.py counts it
@@ -119,9 +121,19 @@ LEVEL_LABELS = [
 ]
 
 
+FAVICON_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='#0d6efd'/>"
+               "<path d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/></svg>")
+FAVICON_DATA = "data:image/svg+xml," + FAVICON_SVG.replace("<", "%3C").replace(">", "%3E").replace("#", "%23")
+
+
 def _guides():
     from election_atlas import guides
     return guides.GUIDES
+
+
+def _privacy():
+    from election_atlas import privacy
+    return privacy
 
 
 def _server():
@@ -150,8 +162,21 @@ def counts() -> dict[tuple[str, str], int]:
         return _COUNTS
 
 
+def tool_names() -> tuple[str, ...]:
+    """Every tool the server offers right now: the fixed ones, then those whose data file is present."""
+    import importlib
+    extra = [n for n, mod in OPTIONAL_TOOLS if importlib.import_module(f"election_atlas.{mod}").available()]
+    return (*TOOLS[:-1], *extra, TOOLS[-1])   # send_feedback stays last
+
+
+def _tool_fn(name: str):
+    import importlib
+    mod = dict(OPTIONAL_TOOLS).get(name)
+    return getattr(importlib.import_module(f"election_atlas.{mod}"), name) if mod else getattr(_server(), name)
+
+
 def _tool_doc(name: str, full: bool = False) -> str:
-    doc = inspect.getdoc(getattr(_server(), name)) or ""
+    doc = inspect.getdoc(_tool_fn(name)) or ""
     return doc if full else " ".join(doc.split("\n\n")[0].split())
 
 
@@ -165,7 +190,7 @@ def connect_lines(mcp: str) -> list[tuple[str, str]]:
         ("Cursor (~/.cursor/mcp.json)", json.dumps({"mcpServers": {"boundary-atlas": {"url": mcp}}})),
         ("Codex (~/.codex/config.toml)", f'[mcp_servers.boundary-atlas]\nurl = "{mcp}"'),
         ("Claude app (claude.ai or desktop)", f"Settings → Connectors → Add custom connector → {mcp}"),
-        ("ChatGPT (developer mode)", f"Add a custom connector: URL {mcp}, no authentication"),
+        ("ChatGPT (on the web)", f"Plugins → + → Add custom MCP server → Server URL {mcp}, No authentication"),
     ]
 
 
@@ -175,7 +200,7 @@ def llms_txt() -> str:
     base = base_url()
     mcp = f"{base}/mcp"
     per_minute, per_day = _limits()
-    tools = "\n".join(f"- `{n}`: {_tool_doc(n)}" for n in TOOLS)
+    tools = "\n".join(f"- `{n}`: {_tool_doc(n)}" for n in tool_names())
     donate = os.environ.get("DONATE_URL", "")
     return f"""# Boundary Atlas
 
@@ -196,9 +221,10 @@ minute, {per_day:,} a day, 4 at once.
 - [Map demo]({base}/demo?zip=07102): type a ZIP or address and see the tool calls behind the map
 - [Compare]({base}/compare): Boundary Atlas next to the Census Geocoder, HUD ZIP crosswalk, Cicero, Geocodio and others,
   and when to use each
-- [City council and county board districts]({base}/local-districts): which cities and counties are covered
+- [City council and county board districts]({base}/local-districts): which cities and counties are covered; each district has its own page under {base}/city/<state>/<city>/<district> or {base}/county/<state>/<county>/<district>
+- JSON API, no key: `POST {base}/v1/address` and `GET {base}/v1/point?lat=..&lon=..` return every district and, with `officials=1`, the officials, for a US address or point ([guide]({base}/guides))
 - [Local district data for products]({base}/local-officials-data): bulk files, higher limits and more cities, on request
-- [Privacy]({base}/privacy): daily counts only; no IP addresses, stored lookups or cookies
+- [Privacy]({base}/privacy): {_privacy().summary()}
 
 ## Connect
 
@@ -240,8 +266,8 @@ def llms_full_txt() -> str:
     c = counts()
     coverage = "\n".join(f"- {label}: {c[(cc, lvl)]:,}" for cc, lvl, label in LEVEL_LABELS if c.get((cc, lvl)))
     tool_docs = []
-    for n in TOOLS:
-        fn = getattr(S, n)
+    for n in tool_names():
+        fn = _tool_fn(n)
         try:
             sig = inspect.signature(fn, eval_str=True)
         except Exception:   # an annotation that can't be resolved: show it as written
@@ -337,6 +363,68 @@ def verification_meta() -> str:
     return out
 
 
+def _connect_html(mcp: str, per_minute: int, per_day: int) -> str:
+    """The "Add it to your agent" block: the endpoint with a Copy button, then one entry per client. With
+    JavaScript the entries become tabs; without it they are all shown one after another."""
+    e = html.escape
+    lines = {label.split(" (")[0]: line for label, line in connect_lines(mcp)}
+
+    def copy_box(text: str) -> str:
+        return ('<div class="d-flex align-items-start gap-2"><pre class="flex-grow-1 mb-0 p-2 border rounded overflow-auto">'
+                f'<code>{e(text)}</code></pre><button type=button class="btn btn-sm btn-outline-secondary" data-copy>Copy</button></div>')
+
+    def steps(items: list[str]) -> str:
+        return "<ol class=mb-0>" + "".join(f"<li>{i}</li>" for i in items) + "</ol>"
+
+    entries = [
+        ("Claude app", steps(["Open Settings, then Connectors.", "Choose Add custom connector.",
+                              "Paste the endpoint above as the URL and save."])),
+        ("ChatGPT", steps(["On the web, open Plugins.", "Select the plus button, then Add custom MCP server.",
+                           "Give it a name and paste the endpoint above as the Server URL.",
+                           "Choose No authentication, tick the box to continue, and select Create as a plugin."])
+         + "<p class=\"text-secondary small mb-0\">OpenAI offers custom MCP servers on ChatGPT Business, Enterprise and Edu.</p>"),
+        ("Claude Code", copy_box(lines["Claude Code"])),
+        ("Cursor", f"<p class=mb-2>Add this to <code>~/.cursor/mcp.json</code>:</p>{copy_box(lines['Cursor'])}"),
+        ("Codex", f"<p class=mb-2>Add this to <code>~/.codex/config.toml</code>:</p>{copy_box(lines['Codex'])}"),
+    ]
+    panels = "".join(f'<div class=client-panel data-client="{e(n)}"><h3 class="h6 mt-3">{e(n)}</h3>{b}</div>' for n, b in entries)
+    return f"""<section id=connect class="mt-4 mb-5">
+  <h2 class=mt-0>Add it to your agent</h2>
+  <p class=mb-1>MCP endpoint (streamable HTTP, no authentication):</p>
+  <div class=input-group><input class=form-control readonly aria-label="MCP endpoint" value="{e(mcp)}"><button type=button class="btn btn-outline-secondary" data-copy>Copy</button></div>
+  <div id=clients class=mt-3>{panels}</div>
+  <p class="note mt-3">Limits per IP address: {per_minute} requests a minute, {per_day:,} a day. Agents can read
+  <a href="/llms.txt">/llms.txt</a> or the full guide at <a href="/llms-full.txt">/llms-full.txt</a>.</p>
+</section>
+<script>
+(function(){{
+  function text(b){{var el=b.previousElementSibling;if(!el)return "";if(el.tagName=="INPUT")return el.value;return(el.querySelector("code")||el).textContent;}}
+  document.querySelectorAll("#connect [data-copy]").forEach(function(b){{
+    b.addEventListener("click",function(){{
+      var t=text(b),done=function(){{b.textContent="Copied";setTimeout(function(){{b.textContent="Copy";}},1500);}};
+      function old(){{var x=document.createElement("textarea");x.value=t;x.style.position="fixed";x.style.opacity="0";document.body.appendChild(x);x.select();
+        try{{if(document.execCommand("copy"))done();}}catch(err){{}}document.body.removeChild(x);}}
+      if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText(t).then(done,old);}}else{{old();}}
+    }});
+  }});
+  var box=document.getElementById("clients"),panels=box.querySelectorAll(".client-panel"),tabs=document.createElement("ul");
+  tabs.className="nav nav-tabs";tabs.setAttribute("role","tablist");
+  function show(i){{panels.forEach(function(p,j){{p.classList.toggle("d-none",i!=j);}});
+    tabs.querySelectorAll(".nav-link").forEach(function(a,j){{a.classList.toggle("active",i==j);a.setAttribute("aria-selected",i==j);}});}}
+  panels.forEach(function(p,i){{
+    p.querySelector("h3").classList.add("d-none");
+    var li=document.createElement("li"),a=document.createElement("button");
+    li.className="nav-item";li.setAttribute("role","presentation");
+    a.type="button";a.className="nav-link";a.setAttribute("role","tab");a.textContent=p.dataset.client;
+    a.addEventListener("click",function(){{show(i);}});li.appendChild(a);tabs.appendChild(li);
+  }});
+  box.insertBefore(tabs,box.firstChild);
+  panels.forEach(function(p){{p.classList.add("pt-3");}});
+  show(0);
+}})();
+</script>"""
+
+
 def home_html() -> str:
     base, mcp = base_url(), f"{base_url()}/mcp"
     per_minute, per_day = _limits()
@@ -344,10 +432,9 @@ def home_html() -> str:
     c = counts()
     stats = "".join(f"<tr><td>{e(label[:1].upper() + label[1:])}</td><td class=text-end>{c[(cc, lvl)]:,}</td></tr>"
                     for cc, lvl, label in LEVEL_LABELS if c.get((cc, lvl)))
-    connect = "".join(f"<div class=col><h3 class=\"h6 mt-0\">{e(label)}</h3><pre><code>{e(line)}</code></pre></div>"
-                      for label, line in connect_lines(mcp))
+    connect = _connect_html(mcp, per_minute, per_day)
     examples = "".join(f"<li>{e(x)}</li>" for x in EXAMPLES)
-    tools = "".join(f"<tr><th scope=row class=text-nowrap><code>{e(n)}</code></th><td>{e(_tool_doc(n))}</td></tr>" for n in TOOLS)
+    tools = "".join(f"<tr><th scope=row class=text-nowrap><code>{e(n)}</code></th><td>{e(_tool_doc(n))}</td></tr>" for n in tool_names())
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a.format(mcp=mcp, per_minute=per_minute, per_day=f'{per_day:,}'))}</p></details>"
                   for q, a in FAQ)
     from election_atlas import feedback, lookup, pages
@@ -383,12 +470,12 @@ def home_html() -> str:
 <meta name="twitter:title" content="{e(title)}">
 <meta name="twitter:description" content="{e(desc)}">
 <meta name="twitter:image" content="{e(base)}/og.jpg">
-<link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6efd'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel=icon href="{FAVICON_DATA}">
 <script type="application/ld+json">{_ld(per_minute, per_day)}</script>
 {pages.head_css()}{pages.google_tag()}
 </head>
 <body>
-{pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False), ("States", "/states", False), ("Connect", "#connect", False), ("FAQ", "#faq", False), ("llms.txt", "/llms.txt", False)])}
+{pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo?zip=60611", False), ("States", "/states", False), ("Connect", "#connect", False), ("FAQ", "#faq", False), ("llms.txt", "/llms.txt", False)])}
 <main>
 <div class="container py-5">
   <h1>Boundaries for AI agents.</h1>
@@ -396,14 +483,14 @@ def home_html() -> str:
   district (the 2026 maps) and voting precinct, plus Canadian ridings and polling divisions. Your agent can find what
   contains any address, cross between them with population shares, and draw GeoJSON maps, with the source on every
   record. No key, no sign-up.</p>
+  {connect}
   <h2>Look up any address</h2>
   <p>See it on the map with its city, county, ZIP code, districts and voting precinct, and who represents
   it: Congress, the state legislature and, in the largest cities and counties, the city council and county board.
   Your address isn't stored.</p>
   {lookup_widget}
-  <p class="d-flex flex-wrap gap-2 mt-4"><a class="btn btn-primary" href="#connect">Add it to your agent</a><a class="btn btn-outline-secondary" href="/demo?zip=60611">Try the map</a>{support}</p>
-  <p class=note>MCP endpoint: <code>{e(mcp)}</code></p>
-  <a href="/demo?zip=07102"><img class="img-fluid border rounded mt-3" src="/og.jpg" width=1200 height=630 alt="The Boundary Atlas map for ZIP 07102 in Newark: the ZIP outline, its 14 precincts, and the line where congressional districts 10 and 8 split it"></a>
+  <p class="d-flex flex-wrap gap-2 mt-4"><a class="btn btn-primary" href="/demo?zip=60611">Try the map</a>{support}</p>
+  <a href="/demo?zip=07102"><img class="img-fluid border rounded mt-3" src="/og.jpg" width=1200 height=630 loading=lazy alt="The Boundary Atlas map for ZIP 07102 in Newark: the ZIP outline, its 14 voting precincts each in its own colour, and the Layers box listing city limits, districts and counties"></a>
 </div>
 
 <section class="border-top py-5"><div class=container>
@@ -420,14 +507,6 @@ def home_html() -> str:
   the US population, from 34 statewide files and 437 county, town and municipio sources, with 2020 Census voting
   districts elsewhere.</p>
   <div class=row><div class=col-md-7><table class="table table-sm"><tr><th>Boundary</th><th class=text-end>On file</th></tr>{stats}</table></div></div>
-</div></section>
-
-<section id=connect class="border-top py-5"><div class=container>
-  <h2 class=mt-0>Connect</h2>
-  <p class=text-body-secondary>Streamable HTTP, no authentication. Limits per IP address: {per_minute} requests a minute,
-  {per_day:,} a day. Agents can read <a href="/llms.txt">/llms.txt</a> or the full guide at
-  <a href="/llms-full.txt">/llms-full.txt</a>.</p>
-  <div class="row row-cols-1 row-cols-md-2 g-4">{connect}</div>
 </div></section>
 
 <section class="border-top py-5"><div class=container>
@@ -518,7 +597,7 @@ def register(mcp) -> None:
     @mcp.custom_route("/sitemap.xml", methods=["GET"])
     async def sitemap(request: Request) -> Response:
         """Sitemap index: the site and its state and district pages, then one page per ZIP (see pages.py)."""
-        items = "".join(f"<sitemap><loc>{html.escape(base_url())}/sitemap-{k}.xml</loc></sitemap>" for k in ("pages", "zips", "cities"))
+        items = "".join(f"<sitemap><loc>{html.escape(base_url())}/sitemap-{k}.xml</loc></sitemap>" for k in ("pages", "zips", "cities", "counties", "council-districts", "county-districts"))
         return Response('<?xml version="1.0" encoding="UTF-8"?>'
                         f'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</sitemapindex>',
                         media_type="application/xml", headers=cache)
@@ -543,6 +622,12 @@ def register(mcp) -> None:
         data = resources.files("election_atlas").joinpath("static/bootstrap-5.3.3.min.css").read_bytes()
         return Response(data, media_type="text/css; charset=utf-8",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @mcp.custom_route("/favicon.svg", methods=["GET"])
+    @mcp.custom_route("/favicon.ico", methods=["GET"])
+    async def favicon(request: Request) -> Response:
+        """The page icon, also at /favicon.ico for browsers and crawlers that ask for it there."""
+        return Response(FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=31536000"})
 
     @mcp.custom_route("/og.jpg", methods=["GET"])
     async def og(request: Request) -> Response:

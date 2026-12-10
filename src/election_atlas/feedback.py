@@ -33,7 +33,8 @@ PATH = "/api/feedback"
 AGENT_PAGE = "mcp"        # the `page` of a note sent through the send_feedback tool (server.py)
 FIELDS = {"message": 4000, "email": 200, "page": 200}
 MAX_PER_DAY_ALL = 300     # across everyone: a flood stops here instead of filling the disk
-ASK_AFTER_MS = 6000       # how long after a lookup the question appears
+ASK_AFTER_MS = 6000       # how long the answer has to stay on screen before the question appears
+ASK_WIDE_MS = 15000       # on the map page with the result panel beside the map: this long after the lookup
 LIMITER = None
 
 
@@ -111,7 +112,8 @@ CSS = """.fb-btn{position:fixed;right:1rem;bottom:1rem;z-index:1030}
 #fb-form h2{font-size:1.25rem;margin:0 0 1rem}#fb-form label{display:block;margin:0 0 .375rem}#fb-form textarea,#fb-form input{margin-bottom:1rem}
 #fb-form .fb-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 #fb-form .fb-note{font-size:.875em;color:#6c757d;margin:0 0 1rem}#fb-msg{font-size:.875em}#fb-msg.fb-err{color:#dc3545}
-#fb-ask[hidden],.fb-btn[hidden]{display:none}"""
+#fb-ask[hidden],.fb-btn[hidden]{display:none}
+@media (max-width:575.98px){.fb-btn{position:static;display:block;margin:0 1rem 1rem auto}}"""
 
 # The same controls for a page that doesn't load Bootstrap (the map), in Bootstrap's own values.
 PLAIN_CSS = """.fb .btn{display:inline-block;font:inherit;font-weight:400;line-height:1.5;padding:.375rem .75rem;border:1px solid transparent;border-radius:.375rem;cursor:pointer;text-decoration:none;white-space:nowrap}
@@ -147,10 +149,36 @@ SCRIPT = """<script>
   dlg.querySelectorAll('[data-fb-close]').forEach(b => b.addEventListener('click', () => dlg.close()));
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });   // a click on the backdrop
 
-  // Once per browser, a few seconds after a lookup finishes
+  // Once per browser, after the answer to a lookup has been on screen for a few seconds. The answer is the map page's
+  // #result or the lookup page's #out. With the result panel beside the map (wide screen) it is always in view, so
+  // the wait runs from the lookup instead. The question never sits on the map's Layers box: it waits while that is open.
+  const layers = $('#layers');
+  let ready = false;
+  const sync = () => {   // show it, unless it would land on the Layers box: then keep it away until they part
+    if (!ready || dlg.open || asked()) return;
+    if (floating) floating.hidden = true;
+    ask.hidden = false;
+    if (layers && !layers.hidden) {
+      const a = ask.getBoundingClientRect(), l = layers.getBoundingClientRect();
+      if (a.left < l.right && a.right > l.left && a.top < l.bottom && a.bottom > l.top) { ask.hidden = true; if (floating) floating.hidden = false; }
+    }
+  };
+  if (layers) new MutationObserver(sync).observe(layers, {attributes: true, attributeFilter: ['class', 'hidden']});
+  addEventListener('scroll', sync, {passive: true}); addEventListener('resize', sync);
+  const arm = () => { ready = true; sync(); };
   document.addEventListener('ba:lookup', () => {
     if (timer || asked()) return;
-    timer = setTimeout(() => { if (dlg.open || asked()) return; if (floating) floating.hidden = true; ask.hidden = false; }, __ASK_AFTER_MS__);
+    const answer = $('#result') || $('#out');
+    if (!answer) { timer = setTimeout(arm, __ASK_AFTER_MS__); return; }
+    if ($('#result') && matchMedia('(min-width: 861px)').matches) { timer = setTimeout(arm, __ASK_WIDE_MS__); return; }
+    if (!window.IntersectionObserver) { timer = setTimeout(arm, __ASK_AFTER_MS__); return; }
+    let seen = null;      // the answer must stay in view for the whole wait; leaving the screen starts it over
+    timer = 1;
+    new IntersectionObserver(entries => {
+      const on = entries[entries.length - 1].isIntersecting;
+      if (on && !seen) seen = setTimeout(arm, __ASK_AFTER_MS__);
+      else if (!on && seen) { clearTimeout(seen); seen = null; }
+    }, {rootMargin: '0px 0px -40% 0px'}).observe(answer);   // counts only once it is in the upper part of the screen
   });
   ask.querySelectorAll('[data-fb-vote]').forEach(b => b.addEventListener('click', () => {
     remember(); helpful = b.dataset.fbVote;
@@ -180,7 +208,7 @@ SCRIPT = """<script>
     } catch (err) { msg.className = 'fb-err'; msg.textContent = 'Couldn\\u2019t reach the server. Try again.'; send.disabled = false; }
   });
 })();
-</script>""".replace("__PATH__", PATH).replace("__ASK_AFTER_MS__", str(ASK_AFTER_MS))
+</script>""".replace("__PATH__", PATH).replace("__ASK_AFTER_MS__", str(ASK_AFTER_MS)).replace("__ASK_WIDE_MS__", str(ASK_WIDE_MS))
 
 
 def widget_html(bootstrap: bool = True, button: bool = True) -> str:

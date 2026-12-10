@@ -1,0 +1,10 @@
+id: ocd-organization/aaaaaaaa-0000-0000-0000-000000000001
+jurisdiction: ocd-jurisdiction/country:us/state:nj/government
+classification: subcommittee
+parent: ocd-organization/33f75298-01a9-4f24-b1ca-288ff5adaa41
+name: School Funding
+chamber: legislature
+members:
+- name: Al Abdelaziz
+  role: member
+  person_id: ocd-person/d358cf84-b9ae-4bce-bb28-aa083fe082b4

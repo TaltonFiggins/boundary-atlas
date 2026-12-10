@@ -1,0 +1,12 @@
+id: ocd-organization/33f75298-01a9-4f24-b1ca-288ff5adaa41
+jurisdiction: ocd-jurisdiction/country:us/state:nj/government
+classification: committee
+name: Public Schools
+chamber: legislature
+members:
+- name: Al Abdelaziz
+  role: Chair
+  person_id: ocd-person/d358cf84-b9ae-4bce-bb28-aa083fe082b4
+- name: Unlinked Person
+  role: member
+  person_id: ''

@@ -8,7 +8,7 @@ import pytest
 import shapely
 from starlette.testclient import TestClient
 
-from election_atlas import demo, server, site
+from election_atlas import demo, pages, server, site
 
 
 @pytest.fixture
@@ -27,10 +27,38 @@ def test_demo_page_is_free_with_a_donate_link(client, monkeypatch):
     assert r.status_code == 200
     assert "maplibre-gl@4.7.1" in r.text                       # pinned version
     assert "https://donate.stripe.com/test_123" in r.text
-    assert "Add to your agent (free)" in r.text
+    assert "Add to your agent</a>" in r.text and "/assets/bootstrap-5.3.3.min.css" in r.text   # the site's top bar and Bootstrap
+    assert 'class="navbar' in r.text and 'href="/guides"' in r.text and 'id="donateTop"' in r.text
+    assert "__NAVBAR__" not in r.text and "__BOOTSTRAP__" not in r.text
+    assert "linear-gradient(180deg" not in r.text and 'class="cards"' not in r.text and "warn-bg" not in r.text
     assert "$25" not in r.text and "Bearer" not in r.text and "Subscribe" not in r.text
     assert "https://atlas.test/mcp" in r.text                   # install snippets point at PUBLIC_URL
     assert "approximation of USPS ZIP Codes" in r.text or "ZCTA" in r.text
+
+
+def test_feedback_question_waits_for_the_answer_to_be_seen(client):
+    t = client.get("/demo").text
+    assert "new IntersectionObserver" in t and "$('#result') || $('#out')" in t and "min-width: 861px" in t
+    assert "setTimeout(arm, 15000)" in t and "setTimeout(arm, 6000)" in t and "layers.getBoundingClientRect()" in t
+    assert "#layers:not(.closed) ~ #mapnote" in t
+    assert "(max-width:575.98px){.fb-btn{position:static" in client.get("/").text   # no floating button over a phone's page buttons
+
+
+def test_empty_map_says_what_to_do_and_no_match_mentions_canada(client, monkeypatch):
+    t = client.get("/demo").text
+    assert 'id="emptyhint"' in t and "Pick an example above, or type a ZIP code" in t
+    import io
+    monkeypatch.setattr(demo.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b'{"result": {"addressMatches": []}}'))
+    with pytest.raises(demo.DemoError) as e:
+        demo.geocode("10 Rue Sherbrooke, Montreal QC")
+    assert e.value.status == 404 and "Typed addresses are US only" in str(e.value) and "/lookup" in str(e.value)
+
+
+def test_demo_page_has_a_copy_link_button_and_reads_the_fragment(client):
+    t = client.get("/demo").text
+    assert 'id="copyLink"' in t and "hs.get('lat')" in t and "location.hash" in t
+    assert "'#lat=' + (+d.point.lat).toFixed(6)" in t                         # only the looked-up point, never the typed address
+    assert "address=" not in t.split("function remember")[1].split("function submit")[0]
 
 
 def test_demo_page_escapes_injected_config(client, monkeypatch):
@@ -99,8 +127,12 @@ def test_zip_lookup_draws_zcta_precincts_county_and_districts(client):
     assert s["precinct"]["count"] == 2
     tools = [c["tool"] for c in d["calls"]]
     assert tools[:2] == ["locate_point", "related_geographies"]
-    # zcta, precincts; 2 wards, county board district, county, 2 CDs, senate, house
-    assert tools.count("get_boundaries") == 2 + 2 + 1 + 1 + 2 + 1 + 1
+    # zcta, precincts; the city, 2 wards, county board district, county, 2 CDs, senate, house
+    assert tools.count("get_boundaries") == 2 + 1 + 2 + 1 + 1 + 2 + 1 + 1
+    city = d["layers"]["place"]["features"]               # city limits: the part inside the ZIP, and the whole city
+    assert [f["properties"]["name"] for f in city] == [r["name"] for r in s["place"]]
+    assert [f["id"] for f in d["layers"]["place_whole"]["features"]] == [f["id"] for f in city]
+    assert d["layers"]["place_whole"]["features"][0]["properties"]["bbox"]
     assert d["limits"]["hour"] == demo._limits()[0] - 1
 
 
@@ -738,6 +770,22 @@ def test_every_tool_has_title_and_read_only_hint():
         assert t.title, t.name
         assert t.annotations and t.annotations.model_dump(by_alias=True)["readOnlyHint"] is (t.name != "send_feedback"), t.name
 
+def test_privacy_page_and_llms_txt_agree(client, monkeypatch):
+    monkeypatch.delenv("GOOGLE_TAG_ID", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_PROXY", raising=False)           # atlas.test is not behind Cloudflare
+    assert "no cookies" in client.get("/llms.txt").text and "Cloudflare" not in client.get("/privacy").text
+    monkeypatch.setenv("CLOUDFLARE_PROXY", "1")
+    llms, page = client.get("/llms.txt").text, client.get("/privacy").text
+    assert "pass through Cloudflare" in llms and "Cloudflare sees your IP address" in page and "no cookies" in llms
+    monkeypatch.setenv("GOOGLE_TAG_ID", "GTM-TEST1234")
+    llms, page = client.get("/llms.txt").text, client.get("/privacy").text
+    assert "Google Analytics, which sets cookies" in llms and "sets cookies" in page and "no cookies" not in llms
+    assert "December 10, 2026" in page
+    monkeypatch.delenv("CLOUDFLARE_PROXY")
+    monkeypatch.setenv("PUBLIC_URL", "https://boundarymcp.com")
+    assert "Cloudflare" in client.get("/privacy").text
+
+
 # ---------- officials ----------
 
 def test_find_officials_by_district_place_point_and_vacancy():
@@ -850,6 +898,25 @@ def test_pages_use_the_bootstrap_stylesheet_served_here(client):
     r = client.get(pages.BOOTSTRAP)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/css") and "Bootstrap  v5.3.3" in r.text[:200]
     assert "immutable" in r.headers["cache-control"]
+
+
+def test_home_page_leads_with_the_install_block(client):
+    t = client.get("/").text
+    assert t.count('id=connect') == 1 and 'href="#connect"' in t
+    assert t.index("Add it to your agent") < t.index("Look up any address") < t.index('src="/og.jpg"')
+    assert t.count("claude mcp add --transport http boundary-atlas") == 1          # the snippets are on the page once
+    assert t.count("data-copy") >= 4 and "navigator.clipboard" in t and "loading=lazy" in t
+    assert "<li>Choose Add custom connector.</li>" in t and "requests a minute" in t
+
+
+def test_favicon_and_home_links(client):
+    for path in ("/favicon.svg", "/favicon.ico"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml") and "<svg" in r.text
+        assert "max-age=31536000" in r.headers["cache-control"]
+    t = client.get("/").text
+    assert 'href="/demo?zip=60611">Map</a>' in t and "<link rel=icon href=\"data:image/svg+xml," in t
+    assert "\\_" not in t and "\\_" not in client.get("/llms.txt").text and "\\_" not in client.get("/llms-full.txt").text
 
 
 def test_home_page_has_the_address_lookup(client):
@@ -1324,7 +1391,7 @@ def test_local_districts_coverage_page(client):
     t = client.get("/local-districts").text
     assert "council districts and wards for 1 city or town and county board districts for 1 county" in t
     assert '<a href="/city/nj/newark">Newark</a>: 2 Municipal Council districts, 1 of 2 members named' in t
-    assert "Essex County: 1 Board of County Commissioners districts, members named" in t
+    assert '<a href="/county/nj/essex">Essex County</a>: 1 Board of County Commissioners districts, members named' in t
     assert "/local-districts" in client.get("/sitemap-pages.xml").text and "/local-districts" in client.get("/llms.txt").text
     assert 'href="/local-districts"' in client.get("/").text
 
@@ -1415,8 +1482,8 @@ def test_feedback_popup_is_on_every_page_and_stores_what_is_sent(tracked, monkey
         t = c.get(path, headers=BROWSER).text
         assert t.count("id=fb-dialog") == 1 and "data-fb-open>Feedback</button>" in t and "/api/feedback" in t, path
         assert ".fb .form-control" not in t, path                             # Bootstrap styles the controls here
-    t = c.get("/demo", headers=BROWSER).text                                 # the map has its own button and no Bootstrap
-    assert t.count("id=fb-dialog") == 1 and 'id="fbTop"' in t and "fb-btn btn" not in t and ".fb .form-control" in t
+    t = c.get("/demo", headers=BROWSER).text                                 # the map opens the box from its top bar
+    assert t.count("id=fb-dialog") == 1 and 'id="fbTop"' in t and "fb-btn btn" not in t and ".fb .form-control" not in t
     assert "__FEEDBACK__" not in t and "new Event('ba:lookup')" in t
     assert "new Event('ba:lookup')" in c.get("/lookup").text
     assert "feedback box" in c.get("/privacy").text
@@ -1601,12 +1668,21 @@ def test_google_tag_is_on_pages_only_when_configured_and_keeps_lookups_out(clien
     page = client.get("/demo").text
     hide = "window.__q=location.search;if(/[?&](lat|lon|address)=/i.test(window.__q))history.replaceState(null,'',location.pathname);"
     assert hide in page and page.index(hide) < page.index("googletagmanager")
-    assert "window.__q !== undefined ? {}" in page and "new URLSearchParams(window.__q ?? location.search)" in page
+    assert "new URLSearchParams(window.__q ?? location.search)" in page and "const tagOn = window.__q !== undefined;" in page
+    # the fragment is taken out of the address before the tag loads, and only when the tag is on
+    keep = "window.__h=location.hash;if(/[#&](lat|lon)=/i.test(window.__h))history.replaceState(null,'',location.pathname+location.search);"
+    assert keep in page and page.index(keep) < page.index(hide) < page.index("googletagmanager")
+    assert "if (tagOn && !zipLookup) return;" in page and "pointHash(data)" in page
     assert "window.__q=" not in client.get("/zip/07102").text
+    monkeypatch.delenv("GOOGLE_TAG_ID")
+    forget()
+    assert "window.__h=" not in client.get("/demo").text and "window.__q=" not in client.get("/demo").text
+    monkeypatch.setenv("GOOGLE_TAG_ID", "GTM-TEST123")
+    forget()
     # a finished lookup is reported to Google by kind only (the call does nothing when the tag is off)
     for path in ("/demo", "/lookup", "/"):
         assert "window.gtag?.('event', 'lookup_done', {lookup_type: " in client.get(path).text, path
-    assert "googletagmanager" not in client.get("/welcome").text   # an API key is shown on that page
+    assert "googletagmanager" not in client.get("/welcome", follow_redirects=False).text   # a key is shown on that page
     page = client.get("/privacy").text
     assert "Its pages use Google Analytics, which sets cookies." in page and "Google sees your IP address" in page
     assert "It sets no cookies." not in page and "no third-party analytics" not in page and "No cookies" not in page
@@ -1630,3 +1706,244 @@ def test_support_link_clicks_are_counted_for_people_only(tracked, monkeypatch):
     s = analytics.summary()
     assert s["support"] == {"click": 2} and s["daily"][-1]["support_clicks"] == 2
     assert s["pages"] == {"home": 1, "demo": 1}                                         # clicks are not page views
+
+
+# ---------- Washington DC council wards (filed as state senate districts) ----------
+
+def test_dc_ward_helpers():
+    assert pages.is_dc_ward("us:state_senate_district:11002")
+    assert not pages.is_dc_ward("us:state_senate_district:17001")
+    assert not pages.is_dc_ward("us:council_district:1150000-2")
+    assert pages.ward_no("us:state_senate_district:11002") == 2
+    assert pages.ward_no("us:council_district:1150000-8") == 8
+    assert pages.ward_no("us:state_senate_district:17001") is None
+    assert pages.level_name("state_senate_district", "DC") == "Council ward"
+    assert pages.level_name("state_senate_district", "DC", plural=True) == "Council wards"
+    assert pages.level_name("state_senate_district", "us:state_senate_district:11005") == "Council ward"
+    assert pages.level_name("state_senate_district", "IL") == "State senate district"
+    assert pages.level_name("county", "DC") == "County"
+    assert pages.office_title("State Senator", "us:state_senate_district:11002") == "Councilmember"
+    assert pages.office_title("State Senator", "us:state_senate_district:17001") == "State Senator"
+    assert pages.office_title("State Representative", "us:state_senate_district:11002") == "State Representative"
+
+
+def test_dc_ward_member_is_listed_once_keeping_party_and_phone():
+    council = {"geo_id": "us:council_district:1150000-2", "office": "Councilmember", "name": "Brooke Pinto"}
+    senate = {"geo_id": "us:state_senate_district:11002", "office": "State Senator", "name": "Brooke Pinto",
+              "party": "Democratic", "phone": "202-724-8058"}
+    other = {"geo_id": "us:council_district:1150000-3", "office": "Councilmember", "name": "Matthew Frumin"}
+    illinois = {"geo_id": "us:state_senate_district:17001", "office": "State Senator", "name": "A. Senator"}
+    for order in ([council, senate], [senate, council]):
+        out = pages.dedupe_dc_wards(order + [other, illinois])
+        assert [o["name"] for o in out if pages.ward_no(o["geo_id"]) == 2] == ["Brooke Pinto"]
+        assert senate in out and council not in out
+        assert other in out and illinois in out
+    both_bare = pages.dedupe_dc_wards([{"geo_id": "us:state_senate_district:11004", "name": "x"},
+                                       {"geo_id": "us:council_district:1150000-4", "name": "x"}])
+    assert [o["geo_id"] for o in both_bare] == ["us:council_district:1150000-4"]
+
+
+def test_unknown_path_page_has_the_main_links():
+    r = pages.not_found_html()
+    assert r.status_code == 404
+    body = r.body.decode()
+    for href in ('href="/"', 'href="/lookup"', 'href="/demo?zip=60611"', 'href="/guides"'):
+        assert href in body
+
+
+def test_navbar_collapses_on_phones():
+    nav = pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False)])
+    assert "navbar-expand-md" in nav and "navbar-toggler" in nav and "id=site-menu" in nav and "onclick=" in nav
+    assert "<noscript>" in nav
+    assert nav.count('href="/lookup"') == 2 and nav.count('href="/guides"') == 1
+
+
+# ---------- Washington DC: wards once, as council districts ----------
+
+def test_dc_wards_are_dropped_from_state_senate_when_council_districts_are_present():
+    ward = {"id": "us:state_senate_district:11002", "name": "Ward 2"}
+    md = {"id": "us:state_senate_district:24020", "name": "District 20"}
+    by_level = {"council_district": [{"id": "us:council_district:1150000-2"}]}
+    assert demo._without_dc_state_rows("state_senate_district", [ward, md], "DC", by_level) == [md]
+    assert demo._without_dc_state_rows("state_senate_district", [ward], "DC", by_level) == []
+    assert demo._without_dc_state_rows("state_senate_district", [ward], "DC", {}) == [ward]   # no council map: keep it
+    assert demo._without_dc_state_rows("county", [ward], "DC", by_level) == [ward]
+
+
+def test_demo_page_hides_levels_the_answer_leaves_out(client):
+    t = client.get("/demo").text
+    assert "!(l.key in data.summary)" in t and "!(l.key in s)" in t       # DC: no state senate or state house rows
+    assert "DC_WARD" in t                                                  # nor in a precinct's pop-up
+
+
+# ---------- a point in Canada ----------
+
+def test_lookup_canada_draws_the_riding_and_its_polling_division(monkeypatch):
+    """The fixture atlas has no Canada, so the data calls are stubbed; this runs lookup_canada's own logic."""
+    from election_atlas import lookup
+    square = lambda x0, y0, x1, y1: {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+    shapes = {"ca:federal_electoral_district:35079": square(-75.8, 45.3, -75.6, 45.5),
+              "ca:polling_division:35079-2-0": square(-75.71, 45.41, -75.69, 45.43)}
+    def fake(S, calls, gid, detail, **kw):
+        calls.items.append({"tool": "get_boundaries", "args": {"id": gid}, "ms": 1, "result": {}})
+        return {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": shapes[gid]}]}
+    monkeypatch.setattr(demo, "get_boundaries", fake)
+    monkeypatch.setattr(lookup, "describe", lambda lat, lon: {"items": [{"label": "Federal riding", "name": "Ottawa Centre"}]})
+    rows = [{"level": "province", "id": "ca:province:35", "name": "Ontario"},
+            {"level": "census_subdivision", "id": "ca:census_subdivision:3506008", "name": "Ottawa"},
+            {"level": "federal_electoral_district", "id": "ca:federal_electoral_district:35079", "name": "Ottawa Centre"},
+            {"level": "polling_division", "id": "ca:polling_division:35079-2-0", "name": "Polling division 2-0"}]
+    out = demo.lookup_canada(None, rows, 45.42, -75.70, "medium", demo.Calls())
+    assert "zcta" not in out and out["country"] == "CA"
+    assert out["title"] == "Ottawa Centre" and out["where"] == "Ottawa · Ontario"
+    assert list(out["layers"]) == ["federal_electoral_district", "polling_division"]
+    riding = out["layers"]["federal_electoral_district"]["features"][0]
+    assert riding["properties"]["name"] == "Ottawa Centre" and riding["properties"]["bbox"] == [-75.8, 45.3, -75.6, 45.5]
+    assert out["bbox"] == riding["properties"]["bbox"]
+    assert [c["tool"] for c in out["calls"]] == ["get_boundaries", "get_boundaries"]
+    assert out["point"]["cards"] == [{"label": "Federal riding", "name": "Ottawa Centre"}]
+    # no riding on file: the answer still carries the point and a small box around it
+    out = demo.lookup_canada(None, rows[:2], 45.42, -75.70, "medium", demo.Calls())
+    assert out["layers"] == {} and out["title"] == "Ottawa" and out["bbox"][0] < -75.70 < out["bbox"][2]
+
+
+def test_a_point_outside_both_countries_has_a_clear_error(client):
+    r = client.get("/demo/api/lookup", params={"lat": "45", "lon": "-30"})
+    assert r.status_code == 400 and "US and Canada" in r.json()["error"]
+    assert client.get("/demo/api/lookup", params={"lat": "46.1", "lon": "-60"}).status_code in (200, 404)   # Nova Scotia is in range
+
+
+def test_demo_page_copy_says_a_click_in_canada_works(client):
+    t = client.get("/demo").text
+    assert "US ZIP codes and addresses" in t and "a click in Canada works too" in t
+    assert "renderCanada" in t and "federal_electoral_district" in t
+
+
+def test_city_limits_can_colour_the_map(client):
+    t = client.get("/demo").text
+    assert "legend: 'City limits'" in t and "key: 'place'" in t
+    assert "AREA_LEVELS" not in t   # the page reads the levels from LEVELS, the server from AREA_LEVELS
+    assert "place" in demo.AREA_LEVELS
+
+
+def test_top_bar_support_and_feedback_sit_in_the_bars_link_list(client, monkeypatch):
+    monkeypatch.setenv("DONATE_URL", "https://donate.stripe.com/test_123")
+    t = client.get("/demo").text
+    tail = t[t.index('id="donateTop"'):t.index("</nav>")]
+    assert tail.count("</div>") == 3 and 'id="fbTop"' in tail and "data-fb-open" in tail   # inside the nav-list div
+    assert 'class="nav-link text-nowrap" id="donateTop"' in t
+    monkeypatch.delenv("DONATE_URL")
+    t = client.get("/demo").text
+    assert 'id="donateTop"' not in t and 'id="fbTop"' in t                                  # no link set: no Support item
+    assert ".form-check-input:not(:checked)" in t                                           # darker unselected radios
+
+
+# ---------- a link that opens the map on one district ----------
+
+def _drawn(d, level):
+    return {f["id"] for f in d["layers"][level]["features"]}, {f["id"] for f in d["layers"][level + "_whole"]["features"]}
+
+
+@pytest.mark.parametrize("gid,level,bbox", [
+    ("us:council_district:3451000-2", "council_district", [-74.2, 40.72, -74.165, 40.735]),
+    ("us:county_district:34013-3", "county_district", [-74.4, 40.6, -74.1, 40.9]),
+    ("us:congressional_district:3408", "congressional_district", [-74.17, 40.6, -74.0, 40.9]),
+    ("us:state_senate_district:34029", "state_senate_district", [-74.3, 40.65, -74.1, 40.8]),
+    ("us:state_house_district:34029", "state_house_district", [-74.3, 40.65, -74.1, 40.8]),
+    ("us:county:34013", "county", [-74.4, 40.6, -74.1, 40.9]),
+    ("us:place:3451000", "place", [-74.2, 40.72, -74.165, 40.75]),
+])
+def test_district_link_opens_the_map_on_that_district(client, gid, level, bbox):
+    r = client.get("/demo/api/lookup", params={"district": gid})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["focus"]["id"] == gid and d["focus"]["level"] == level and d["focus"]["bbox"] == bbox
+    assert d["focus"]["name"]
+    assert "point" not in d                                   # no pin, no "At this spot" claim
+    assert d["zcta"]["code"] == "07102" and d["layers"]["precinct"]["features"]
+    assert gid in _drawn(d, level)[0] and gid in _drawn(d, level)[1]
+    assert d["calls"][0]["tool"] == "locate_point"            # how the spot inside the district was found
+    assert gid in {x["id"] for x in d["summary"][level]}
+
+
+def test_district_link_draws_a_district_the_zip_answer_would_cut(client, monkeypatch):
+    """NJ-08 holds 10% of the ZIP: with the limits raised past it, it is dropped from the ZIP's own answer but drawn here."""
+    monkeypatch.setattr(demo, "MIN_CONTEXT_SHARE", 0.5)
+    assert "us:congressional_district:3408" not in _drawn(demo.lookup_zcta("07102"), "congressional_district")[0]
+    demo._cached_district.cache_clear()
+    d = demo.run_lookup({"district": "us:congressional_district:3408"})
+    assert "us:congressional_district:3408" in _drawn(d, "congressional_district")[0]
+    assert "us:congressional_district:3408" in _drawn(d, "congressional_district")[1]
+
+
+def test_district_link_is_cached_and_counted_like_any_lookup(client, monkeypatch):
+    demo._cached_district.cache_clear()
+    for _ in range(3):
+        assert client.get("/demo/api/lookup", params={"district": "us:county:34013"}).status_code == 200
+    assert demo._cached_district.cache_info().hits == 2
+    assert demo.LIMITER.remaining("203.0.113.7")["hour"] == demo._limits()[0] - 3
+    monkeypatch.setenv("DEMO_PER_HOUR", "3")
+    r = client.get("/demo/api/lookup", params={"district": "us:county:34013"})
+    assert r.status_code == 429 and r.json()["kind"] == "limit"
+
+
+@pytest.mark.parametrize("gid", ["nope", "us:council_district:1714000-42; drop", "us:council_district:" + "1" * 60,
+                                 "us:zcta:07102", "us:precinct:34013A", "us:state:34", "ca:province:35", "us:county",
+                                 "us:county:34013:x", "us:county:34013 x"])
+def test_a_bad_district_id_is_refused_in_plain_words(client, gid):
+    with pytest.raises(demo.DemoError):
+        demo.run_lookup({"district": gid})
+    r = client.get("/demo/api/lookup", params={"district": gid})
+    assert r.status_code == 400 and r.json()["error"] and "Traceback" not in r.text
+
+
+def test_an_unknown_district_id_is_a_404(client):
+    with pytest.raises(demo.DemoError, match="No district with that id") as e:
+        demo.run_lookup({"district": "us:council_district:9999999-9"})
+    assert e.value.status == 404
+    r = client.get("/demo/api/lookup", params={"district": "us:county:99999"})
+    assert r.status_code == 404 and r.json()["error"] == "No district with that id."
+
+
+def test_district_must_be_the_only_input(client):
+    for extra in ({"zip": "07102"}, {"address": "1 Main St Newark"}, {"lat": "40.7", "lon": "-74.1"}):
+        with pytest.raises(demo.DemoError, match="exactly one"):
+            demo.run_lookup({"district": "us:county:34013", **extra})
+
+
+def test_a_dc_ward_link_opens_on_the_council_district():
+    assert demo.dc_council_for("us:state_senate_district:11002") == "us:council_district:1150000-2"
+    assert demo.dc_council_for("us:council_district:1150000-2") == "us:council_district:1150000-2"
+    assert demo.dc_council_for("us:state_senate_district:34029") == "us:state_senate_district:34029"
+    assert demo.dc_council_for("us:council_district:1714000-42") == "us:council_district:1714000-42"
+
+
+def test_demo_page_reads_and_keeps_the_district_in_the_address(client):
+    t = client.get("/demo").text
+    assert "qs.get('district')" in t and "lookup({district: qs.get('district').trim()}" in t
+    assert "!qs.get('district')" in t                                      # a reload with Google's tag on still reads it
+    assert "'?district=' + encodeURIComponent(d.focus.id)" in t            # kept in the address and by Copy link
+    assert "zipQuery(data)" in t and "zipQuery(d)" in t
+    assert "if (data.focus) { mode = data.focus.level; picked = true; }" in t
+    assert "wide = !!data.focus;" in t and "fit(data.focus ? data.focus.bbox : data.bbox)" in t
+    assert "_f = f.id === fid ? 1 : 0" in t                                # the focused district is the strong one
+    assert "fo ? titleOf(fo.level, fo.name)" in t                          # the panel names it first
+    assert "'district' in params ? 'district'" in t                        # counted by kind only
+    assert "district=" not in re.sub(r"\?district='", "", t.split("window.__q")[0])   # the head's address scrubbing leaves it alone
+
+
+def test_google_tag_does_not_hide_a_district_link(client, monkeypatch):
+    from election_atlas import pages
+    monkeypatch.setenv("GOOGLE_TAG_ID", "GTM-TEST123")
+    for f in vars(pages).values():
+        if hasattr(f, "cache_clear"):
+            f.cache_clear()
+    try:
+        page = client.get("/demo").text
+        scrub = page[page.index("window.__q=location.search"):page.index("googletagmanager")]
+        assert "district" not in scrub
+    finally:
+        monkeypatch.delenv("GOOGLE_TAG_ID")
+        for f in vars(pages).values():
+            if hasattr(f, "cache_clear"):
+                f.cache_clear()

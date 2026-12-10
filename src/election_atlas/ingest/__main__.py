@@ -7,11 +7,21 @@ from election_atlas.db import connect, rebuild_fts
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("what", choices=["us", "precincts", "links", "zcta", "places", "local", "officials", "websites", "ca", "provincial", "shapes", "all"], nargs="?", default="all")
+    p.add_argument("what", choices=["us", "precincts", "links", "zcta", "places", "local", "officials", "websites", "ca", "provincial", "shapes", "demographics", "block-profiles", "all"], nargs="?", default="all")
     p.add_argument("--states", help="Comma-separated USPS codes to limit US precinct ingest (for testing)")
     p.add_argument("--new", action="store_true", help="`local` only: load just the governments not loaded from their source yet")
     p.add_argument("--names", help="Comma-separated city/county names to limit `local` (as written in the registry)")
     a = p.parse_args()
+    if a.what == "demographics":   # builds its own file (atlas.profiles.db) and only reads the atlas; not part of `all`
+        from . import demographics
+        print("US demographic profiles (ACS 5-year, CVAP):")
+        demographics.run(a.states.upper().split(",") if a.states else None)
+        return
+    if a.what == "block-profiles":   # adds its tables to atlas.profiles.db and only reads the atlas; not part of `all`
+        from . import block_profiles
+        print("US block profiles (2020 Census counts and block-group estimates on current lines):")
+        block_profiles.run(a.states.upper().split(",") if a.states else None)
+        return
     conn = connect()
     if a.what in ("us", "all"):
         from . import us

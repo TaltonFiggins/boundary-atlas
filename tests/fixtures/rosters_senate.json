@@ -1,0 +1,26 @@
+{
+ "batchcomplete": "",
+ "query": {
+  "pages": {
+   "1": {
+    "pageid": 1,
+    "ns": 0,
+    "title": "2026 United States Senate elections",
+    "revisions": [
+     {
+      "revid": 2002,
+      "parentid": 2001,
+      "timestamp": "2026-12-10T06:02:22Z",
+      "slots": {
+       "main": {
+        "contentmodel": "wikitext",
+        "contentformat": "text/x-wiki",
+        "*": "{{Short description|Synthetic fixture in the shape of the 2026 Senate elections article}}\n=== Special elections during the preceding Congress ===\n{| class=\"wikitable sortable sticky-header-multi\"\n|- valign=bottom\n! rowspan=2 | State\n|-\n! [[2026 United States Senate special election in New Jersey|New Jersey]]<br />(Class 3)\n| [[Senator Two]]\n| {{Party shading/Republican}} | Republican\n| 2025 {{small|(appointed)}}\n| {{Party shading/Democratic}} | Interim appointee lost election.<br/>'''Democratic gain.'''\n| nowrap | {{Plainlist |\n*{{Party stripe|Democratic Party (US)}}{{aye}} '''[[Special Winner]]''' (Democratic) 50.2%\n*{{Party stripe|Republican Party (US)}}[[Senator Two]] (Republican) 44.9%}}\n|}\n\n=== Elections leading to the next Congress ===\n{| class=\"wikitable sortable sticky-header-multi\"\n|- valign=bottom\n! rowspan=2 | State\n|-\n! [[2026 United States Senate election in New Jersey|New Jersey]]\n| {{sortname|Senator|One}}\n| {{Party shading/Democratic}} | Democratic\n| data-sort-value=2014 | [[2014 United States Senate election in New Jersey|2014]]\n| data-sort-value=1 | Incumbent reelected.\n| nowrap | {{Plainlist |\n*{{Party stripe|Democratic Party (US)}}{{aye}} '''[[Senator One]]''' (Democratic) 58.0%\n*{{Party stripe|Republican Party (US)}}Challenger (Republican) 42.0%\n}}\n|}\n"
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

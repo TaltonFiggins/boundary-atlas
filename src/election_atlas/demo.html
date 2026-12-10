@@ -10,189 +10,131 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
 <meta name="description" content="Free MCP server of US and Canadian boundaries. Type a ZIP code or address and see its city, county, congressional and legislative districts and voting precincts: what your AI agent gets from Boundary Atlas.">
+<link rel="stylesheet" href="__BOOTSTRAP__">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-:root {
-  --bg: #f8f9fa; --panel: #ffffff; --ink: #212529; --muted: #5c636a; --line: #dee2e6; --soft: #f1f3f5;
-  --accent: #0d6efd; --accent-ink: #ffffff; --code-bg: #14161b; --code-ink: #e6e8ee; --warn-bg: #fff6e0; --warn: #7a5300;
-  --zcta: #111318; --county: #6b6f7b; --cd: #7b3fe4; --ss: #0a8f7a; --sh: #e2621b; --err: #b42318;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-a { color: var(--accent); }
-header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line);
-  background: var(--panel); height: 56px; }
-.brand { font-weight: 700; letter-spacing: -0.01em; font-size: 17px; white-space: nowrap; }
-.brand span { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 14px; }
-header .spacer { flex: 1; }
-.btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 8px; padding: 9px 14px;
-  font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
-.btn.primary { background: var(--accent); color: var(--accent-ink); }
-.btn.ghost { background: var(--soft); color: var(--ink); }
-.btn[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
-main { display: grid; grid-template-columns: 420px 1fr; grid-template-rows: auto 1fr; height: calc(100% - 56px); }
-#search { grid-column: 1; grid-row: 1; background: var(--panel); border-right: 1px solid var(--line); }
-#panel { grid-column: 1; grid-row: 2; min-height: 0; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); }
+:root { --zcta: #111318; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; }
+.navbar > .container { max-width: none; }
+main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 420px 1fr; grid-template-rows: auto 1fr; }
+#search { grid-column: 1; grid-row: 1; }
+#panel { grid-column: 1; grid-row: 2; min-height: 0; overflow-y: auto; }
 #map { grid-column: 2; grid-row: 1 / 3; position: relative; min-height: 300px; }
-.sec { padding: 16px; border-bottom: 1px solid var(--line); }
-form { display: flex; gap: 8px; }
-input[type=search] { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--bg); color: var(--ink); }
-input[type=search]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.chip { font-size: 13px; padding: 4px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line);
-  cursor: pointer; color: var(--ink); font-family: inherit; }
-.chip:hover { border-color: var(--accent); }
-.hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
-.msg { margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 14px; display: none; }
-.msg.err { display: block; background: #fdecea; color: var(--err); }
-.msg.busy { display: block; background: var(--soft); color: var(--muted); }
-h2 { font-size: 20px; margin: 0 0 2px; letter-spacing: -0.01em; }
-h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 6px; }
-.sub { color: var(--muted); font-size: 14px; }
-.note { margin-top: 10px; background: var(--warn-bg); color: var(--warn); font-size: 13px; padding: 8px 10px; border-radius: 8px; }
-.tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0;
-  background: var(--panel); z-index: 2; }
-.tab { border: 0; background: none; font: inherit; padding: 10px 8px; cursor: pointer; color: var(--muted);
-  border-bottom: 2px solid transparent; }
-.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
-.row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 14px; }
-.row:hover { background: var(--soft); }
-.row .name { flex: 1; min-width: 0; line-height: 1.3; }
-.row .pct { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; width: 52px; text-align: right; }
-.bar { width: 60px; height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; flex: none; }
+#search, #panel { border-right: 1px solid var(--bs-border-color); }
+#panel h3 { font-size: 1rem; font-weight: 600; margin: 1rem 0 .25rem; }
+#panel h3.big { margin-top: 1.5rem; }
+#resultTabs { position: sticky; top: 0; z-index: 2; }
+.arow { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: .875rem; }
+.arow:hover { background: var(--bs-tertiary-bg); }
+.arow .name { flex: 1; min-width: 0; line-height: 1.3; }
+.arow .name small { display: block; color: var(--bs-secondary-color); font-size: .8rem; }
+.arow .pct { font-variant-numeric: tabular-nums; color: var(--bs-secondary-color); font-size: .8125rem; width: 52px; text-align: right; }
+.bar { width: 60px; height: 6px; border-radius: 3px; background: var(--bs-tertiary-bg); overflow: hidden; flex: none; }
 .bar i { display: block; height: 100%; background: currentColor; }
 .sw { width: 14px; height: 4px; border-radius: 2px; flex: none; }
 .sw.box { height: 12px; border-radius: 3px; }
 .layer-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
-.layer-head label { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; cursor: pointer; flex: 1; }
-.layer-head .count { color: var(--muted); font-size: 13px; }
-.call { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; overflow: hidden; }
+.layer-head .lh { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .875rem; flex: 1; }
+.layer-head .count { color: var(--bs-secondary-color); font-size: .8125rem; }
+.layer-head .onmap { display: flex; align-items: center; flex: none; font-size: .8rem; color: var(--bs-secondary-color); gap: 4px; }
 .call summary { list-style: none; cursor: pointer; padding: 9px 12px; display: flex; gap: 8px; align-items: baseline; }
 .call summary::-webkit-details-marker { display: none; }
-.call .tool { font-family: var(--mono); font-weight: 600; font-size: 13px; }
-.call .args { font-family: var(--mono); font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden;
+.call .tool { font-family: var(--mono); font-weight: 600; font-size: .8125rem; }
+.call .args { font-family: var(--mono); font-size: .75rem; color: var(--bs-secondary-color); flex: 1; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-.call .ms { font-size: 12px; color: var(--muted); }
-pre { margin: 0; background: var(--code-bg); color: var(--code-ink); font: 12px/1.5 var(--mono); padding: 12px;
-  overflow-x: auto; white-space: pre; max-height: 360px; }
-.cta { background: linear-gradient(180deg, #f3f6ff, #ffffff); }
-.cta h2 { font-size: 18px; }
-.cta ul { margin: 8px 0 12px; padding-left: 18px; color: var(--ink); font-size: 14px; }
-.cta li { margin: 3px 0; }
-.price { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; flex-wrap: wrap; }
-.price .amt { font-size: 22px; font-weight: 700; }
-.price .amt small { font-size: 14px; color: var(--muted); font-weight: 400; }
-.inst { margin-top: 14px; }
-.support { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
-.cta code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
-#donateTop { margin-right: 8px; }
-.inst .tabs { position: static; padding: 0; }
-.copy-wrap { position: relative; }
-.copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 0;
-  background: #2b2f38; color: #e6e8ee; cursor: pointer; }
-.legend-empty { color: var(--muted); font-size: 14px; }
-.row .name small { display: block; color: var(--muted); font-size: 12.5px; }
-.layer-head .lh { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; flex: 1; }
-.layer-head .onmap { flex: none; font-weight: 400; font-size: 12.5px; color: var(--muted); gap: 4px; }
-h3.big { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
-.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
-.card span { display: block; color: var(--muted); font-size: 12px; }
-.card b { display: block; font-size: 14.5px; overflow-wrap: anywhere; }
-.card small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
-.lhead { padding: 2px 4px 4px; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; }
-.lsep { height: 1px; background: var(--line); margin: 6px 4px; }
-.lrow input:disabled + .key { opacity: .35; }
-.foot { color: var(--muted); font-size: 12px; padding: 16px; }
+.call .ms { font-size: .75rem; color: var(--bs-secondary-color); }
+#panel pre { max-height: 360px; overflow: auto; font-size: .75rem; }
 .maplibregl-popup-content { font: 13px/1.4 system-ui, sans-serif; padding: 10px 12px; max-width: 280px; }
 .pop-t { font-weight: 700; margin-bottom: 2px; }
-.pop-m { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
+.pop-m { font-family: var(--mono); font-size: 11px; color: var(--bs-secondary-color); word-break: break-all; }
 #layers { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(255,255,255,.96); border-radius: 10px;
-  box-shadow: 0 1px 4px rgba(0,0,0,.18); font-size: 13px; min-width: 230px; max-width: calc(100% - 70px); }
+  box-shadow: 0 1px 4px rgba(0,0,0,.18); font-size: 13px; min-width: 230px; max-width: calc(100% - 70px); max-height: calc(100% - 20px); overflow-y: auto; }
 #layers > button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box;
   padding: 8px 12px; font-weight: 600; }
-#layers > button::after { content: '▾'; margin-left: auto; color: var(--muted); }
+#layers > button::after { content: '▾'; margin-left: auto; color: var(--bs-secondary-color); }
 #layers.closed > button::after { content: '▸'; }
 #layers.closed .lrows { display: none; }
 .lrows { padding: 0 8px 8px; }
+.lhead { padding: 2px 4px 4px; color: var(--bs-secondary-color); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; }
+.lsep { height: 1px; background: var(--bs-border-color); margin: 6px 4px; }
 .lrow { display: flex; align-items: center; gap: 8px; padding: 4px 4px; border-radius: 6px; cursor: pointer; }
-.lrow:hover { background: var(--soft); }
+.lrow:hover { background: var(--bs-tertiary-bg); }
 .lrow input { margin: 0; }
+.lrow .form-check-input:not(:checked), .onmap .form-check-input:not(:checked) { border-color: var(--bs-secondary-color); }   /* Bootstrap's pale grey is hard to see */
 .lrow .lt { flex: 1; line-height: 1.25; }
-.lrow .ld { display: block; color: var(--muted); font-size: 11.5px; }
-.lrow.empty .lt { color: var(--muted); }
+.lrow .ld { display: block; color: var(--bs-secondary-color); font-size: 11.5px; }
+.lrow.empty .lt { color: var(--bs-secondary-color); }
+.lrow input:disabled + .key { opacity: .35; }
 .key { width: 22px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .key i { display: block; width: 22px; border-radius: 2px; }
 #mapnote { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(255,255,255,.96);
-  border: 1px solid var(--line, #e3e5ea); border-radius: 10px; padding: 8px 12px; font-size: 13px; line-height: 1.35; color: #14161b; display: none;
+  border: 1px solid var(--bs-border-color); border-radius: 10px; padding: 8px 12px; font-size: 13px; line-height: 1.35; display: none;
   max-width: 520px; box-shadow: 0 1px 6px rgba(0,0,0,.08); }
 #mapnote button { margin-left: 8px; font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid #c9ccd4; background: #fff; cursor: pointer; white-space: nowrap; }
 #mapnote button:hover { background: #f3f4f7; }
-@media (max-width: 860px) { #mapnote { top: 48px; } }
 #maptag { position: absolute; left: 10px; bottom: 30px; z-index: 1; background: rgba(255,255,255,.92); border-radius: 8px;
-  padding: 6px 10px; font-size: 12px; color: var(--muted); display: none; max-width: calc(100% - 20px); }
+  padding: 6px 10px; font-size: 12px; color: var(--bs-secondary-color); display: none; max-width: calc(100% - 20px); }
 @media (max-width: 860px) {
-  header { height: auto; flex-wrap: wrap; }
-  .brand span { display: none; }
-  main { display: block; height: auto; }
-  #search { border-right: 0; }
+  body { display: block; height: auto; }
+  main { display: block; }
+  #search, #panel { border-right: 0; }
   #map { height: 55vh; }
-  #panel { border-right: 0; overflow: visible; }
-  .tabs { position: static; }
+  #panel { overflow: visible; }
+  #resultTabs { position: static; }
+  #mapnote { top: 48px; }
+  #layers:not(.closed) ~ #mapnote { display: none !important; }   /* the open Layers box would cover it */
 }
+body #fb-ask { bottom: 2.5rem; }   /* clear of the map's credit line */
 </style>
 </head>
 <body>
-<header>
-  <div class="brand"><a href="/" style="color:inherit;text-decoration:none">Boundary Atlas</a><span>US and Canadian boundaries for AI agents</span></div>
-  <div class="spacer"></div>
-  <a class="btn ghost" id="donateTop" href="#" hidden target="_blank" rel="noopener">Support</a>
-  <button class="btn ghost" id="fbTop" type="button" data-fb-open>Feedback</button>
-  <a class="btn primary" href="#get">Add to your agent (free)</a>
-</header>
+__NAVBAR__
 <main>
-  <div id="search" class="sec">
-      <form id="f" autocomplete="off">
-        <input type="search" id="q" name="q" placeholder="ZIP code or street address" aria-label="ZIP code or street address" maxlength="200">
-        <button class="btn primary" type="submit">Map it</button>
+  <div id="search" class="p-3 border-bottom">
+      <form id="f" class="d-flex gap-2" autocomplete="off">
+        <input type="search" class="form-control" id="q" name="q" placeholder="ZIP code or street address" aria-label="ZIP code or street address" maxlength="200">
+        <button class="btn btn-primary text-nowrap" type="submit">Map it</button>
       </form>
-      <div class="chips" id="examples">
-        <button class="chip" data-q="07102">07102 Newark</button>
-        <button class="chip" data-q="60611">60611 Chicago</button>
-        <button class="chip" data-q="99501">99501 Anchorage</button>
-        <button class="chip" data-q="1600 Pennsylvania Ave NW, Washington, DC 20500">1600 Pennsylvania Ave</button>
+      <div class="d-flex flex-wrap gap-2 mt-2" id="examples">
+        <button class="chip btn btn-sm btn-outline-secondary rounded-pill" type="button" data-q="07102">07102 Newark</button>
+        <button class="chip btn btn-sm btn-outline-secondary rounded-pill" type="button" data-q="60611">60611 Chicago</button>
+        <button class="chip btn btn-sm btn-outline-secondary rounded-pill" type="button" data-q="99501">99501 Anchorage</button>
+        <button class="chip btn btn-sm btn-outline-secondary rounded-pill" type="button" data-q="1600 Pennsylvania Ave NW, Washington, DC 20500">1600 Pennsylvania Ave</button>
       </div>
-      <p class="hint">US ZIP codes and addresses. Or click anywhere on the map. Addresses are geocoded by the free U.S. Census Geocoder.</p>
-      <div class="msg" id="msg" role="status"></div>
+      <p class="small text-body-secondary mt-2 mb-0">US ZIP codes and addresses. Or click anywhere on the map; a click in Canada works too. Addresses are geocoded by the free U.S. Census Geocoder.</p>
+      <div id="msg" role="status" hidden></div>
   </div>
   <div id="map"><div id="layers" hidden><button type="button" aria-expanded="true">Layers</button><div class="lrows"></div></div><div id="mapnote"></div><div id="maptag"></div></div>
   <div id="panel">
 
     <div id="result" hidden>
-      <div class="sec">
-        <h2 id="title"></h2>
-        <div class="sub" id="subtitle"></div>
-        <div class="note" id="zipnote"></div>
+      <div class="p-3 border-bottom">
+        <div class="d-flex align-items-start justify-content-between gap-2">
+          <h2 id="title" class="h4 mb-1"></h2>
+          <button type="button" id="copyLink" class="btn btn-sm btn-outline-secondary text-nowrap">Copy link</button>
+        </div>
+        <div class="small text-body-secondary" id="subtitle"></div>
+        <p class="small text-body-secondary mt-2 mb-0" id="zipnote"></p>
       </div>
-      <div class="tabs" role="tablist">
-        <button class="tab" role="tab" aria-selected="true" data-tab="geo">Geography</button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="calls" id="callsTab">What your agent sees</button>
+      <div class="nav nav-tabs px-3 bg-body" id="resultTabs" role="tablist">
+        <button class="nav-link px-2 active" role="tab" aria-selected="true" data-tab="geo">Geography</button>
+        <button class="nav-link px-2" role="tab" aria-selected="false" data-tab="calls" id="callsTab">What your agent sees</button>
       </div>
-      <div class="sec" id="tab-geo"></div>
-      <div class="sec" id="tab-calls" hidden>
-        <p class="sub" style="margin-top:0">These are the MCP tool calls behind this map, run on the same server your agent connects to. Long lists and coordinates are trimmed here; your agent gets them in full.</p>
+      <div class="p-3 border-bottom" id="tab-geo"></div>
+      <div class="p-3 border-bottom" id="tab-calls" hidden>
+        <p class="small text-body-secondary mt-0">These are the MCP tool calls behind this map, run on the same server your agent connects to. Long lists and coordinates are trimmed here; your agent gets them in full.</p>
         <div id="calls"></div>
       </div>
     </div>
 
-    <div class="sec cta" id="get">
-      <h2>Add the whole atlas to your agent. Free.</h2>
-      <div class="sub">One MCP server for every election map you build. No key, no sign-up.</div>
-      <ul>
+    <p id="emptyhint" class="p-3 mb-0 border-bottom">Pick an example above, or type a ZIP code or a street address, or click the map.</p>
+
+    <div class="p-3 border-bottom" id="get">
+      <h2 class="h5">Add the whole atlas to your agent. Free.</h2>
+      <div class="small text-body-secondary">One MCP server for every election map you build. No key, no sign-up.</div>
+      <ul class="small mt-2 ps-3">
         <li><b>Current precincts</b> for about 92% of the US population (2020 Census VTDs elsewhere), plus every county and town</li>
         <li><b>Congressional and state legislative districts</b> in force for Nov 3, 2026, including the mid-decade redraws</li>
         <li><b>City council and county board districts</b> for the largest cities and counties, with who holds each seat</li>
@@ -200,26 +142,26 @@ h3.big { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
         <li><b>GeoJSON boundaries</b> at three detail levels, point lookups, and population-weighted links between precincts, ZIPs, counties and districts</li>
         <li>Source, licence and freshness on every record</li>
       </ul>
-      <div class="hint">MCP endpoint: <code id="mcpUrl"></code> · <a href="/llms.txt">llms.txt</a> for agents</div>
+      <div class="small text-body-secondary">MCP endpoint: <code id="mcpUrl" class="text-break"></code> · <a href="/llms.txt">llms.txt</a> for agents</div>
 
-      <div class="inst">
+      <div class="mt-3">
         <h3>Install</h3>
-        <div class="tabs" role="tablist" id="instTabs">
-          <button class="tab" role="tab" aria-selected="true" data-inst="claude">Claude Code</button>
-          <button class="tab" role="tab" aria-selected="false" data-inst="cursor">Cursor</button>
-          <button class="tab" role="tab" aria-selected="false" data-inst="codex">Codex</button>
-          <button class="tab" role="tab" aria-selected="false" data-inst="claudeai">Claude app</button>
-          <button class="tab" role="tab" aria-selected="false" data-inst="chatgpt">ChatGPT</button>
+        <div class="nav nav-tabs" role="tablist" id="instTabs">
+          <button class="tab nav-link px-2 active" role="tab" aria-selected="true" data-inst="claude">Claude Code</button>
+          <button class="tab nav-link px-2" role="tab" aria-selected="false" data-inst="cursor">Cursor</button>
+          <button class="tab nav-link px-2" role="tab" aria-selected="false" data-inst="codex">Codex</button>
+          <button class="tab nav-link px-2" role="tab" aria-selected="false" data-inst="claudeai">Claude app</button>
+          <button class="tab nav-link px-2" role="tab" aria-selected="false" data-inst="chatgpt">ChatGPT</button>
         </div>
-        <div id="instBody" style="margin-top:10px"></div>
+        <div id="instBody" class="mt-2"></div>
       </div>
-      <div id="supportBox" class="support" hidden>
+      <div id="supportBox" class="border-top mt-4" hidden>
         <h3>Support it</h3>
-        <p class="hint" style="margin-top:0">Free while it grows. If it saves you time, chip in to keep precincts and district maps current.</p>
-        <a class="btn ghost" id="donate" href="#" hidden target="_blank" rel="noopener">Support Boundary Atlas</a>
+        <p class="small text-body-secondary mt-0">Free while it grows. If it saves you time, chip in to keep precincts and district maps current.</p>
+        <a class="btn btn-outline-secondary" id="donate" href="#" hidden target="_blank" rel="noopener">Support Boundary Atlas</a>
       </div>
     </div>
-    <div class="foot">
+    <div class="p-3 small text-body-secondary">
       Data: U.S. Census Bureau (TIGER/Line, 2020 Census, ZCTA relationship files; public domain), state and county election offices, Elections Canada, Statistics Canada. Basemap © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Demo lookups are rate-limited.
     </div>
   </div>
@@ -235,19 +177,24 @@ const pct = (w) => w == null ? '' : (w >= 0.9995 ? '100%' : w < 0.001 ? '<0.1%' 
 const fmt = (n) => n == null ? '–' : Number(n).toLocaleString('en-US');
 // Every level that can colour the map. One is shown at a time (voting precincts, or one of these).
 const LEVELS = [
+  {key: 'place', label: 'City or town', plural: 'Cities and towns', legend: 'City limits', hex: '#5c940d'},
   {key: 'council_district', label: 'City council district', plural: 'City council districts', hex: '#c2255c'},
   {key: 'county_district', label: 'County board district', plural: 'County board districts', hex: '#0b7285'},
   {key: 'congressional_district', label: 'Congressional district', plural: 'Congressional districts', hex: '#7b3fe4'},
   {key: 'state_senate_district', label: 'State senate district', plural: 'State senate districts', hex: '#0a8f7a'},
   {key: 'state_house_district', label: 'State house district', plural: 'State house districts', hex: '#e2621b'},
   {key: 'county', label: 'County', plural: 'Counties', hex: '#a16207'},
+  // a click in Canada: the answer has no ZIP, only these (whole shapes, one at a time)
+  {key: 'federal_electoral_district', label: 'Federal riding', plural: 'Federal ridings', hex: '#c92a2a', ca: true},
+  {key: 'polling_division', label: 'Polling division', plural: 'Polling divisions', hex: '#364fc7', ca: true},
 ];
-const LOCAL = new Set(['council_district', 'county_district']);   // only some cities and counties have these on file
+const DC_WARD = 'us:state_senate_district:11';   // DC's wards are filed as state senate districts; they are shown as council districts
+const LOCAL = new Set(['place', 'council_district', 'county_district']);   // left out when the ZIP has none (only some cities and counties have districts on file)
 const PALETTE = ['#8ecae6', '#ffb703', '#a7c957', '#f4a3a8', '#bdb2ff', '#80ed99', '#ffd6a5', '#9bf6ff', '#caffbf', '#fdffb6', '#ffc6ff', '#c3aed6'];
 const AREA_COLORS = ['#4c8dff', '#ff9f1c', '#2ec4b6', '#e76f9a', '#9b7bff', '#8ac926'];
 let mode = 'precinct';        // what colours the map: 'precinct', one of LEVELS, or 'none'
 let picked = false;           // until the visitor chooses, the most local districts on file are shown
-let showZip = true;
+let showZip = true, zipHidden = false;
 
 // ---------- CTA + install snippets ----------
 const base = CTA.mcp_url;
@@ -265,13 +212,13 @@ const SNIPS = {
            note: 'Add to ~/.cursor/mcp.json (or .cursor/mcp.json in a project).'},
   codex: {text: `[mcp_servers.boundary-atlas]\nurl = "${base}"`, note: 'Append to ~/.codex/config.toml.'},
   claudeai: {text: base, note: 'In claude.ai or the Claude desktop app: Settings → Connectors → Add custom connector, and paste this URL.'},
-  chatgpt: {text: base, note: 'In ChatGPT with developer mode on, add a custom connector with this URL and no authentication.'},
+  chatgpt: {text: base, note: 'In ChatGPT on the web: Plugins, the plus button, Add custom MCP server. Paste this as the Server URL and choose No authentication.'},
 };
 function showInst(k) {
-  document.querySelectorAll('#instTabs .tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.inst === k)));
+  document.querySelectorAll('#instTabs .tab').forEach(t => { t.setAttribute('aria-selected', String(t.dataset.inst === k)); t.classList.toggle('active', t.dataset.inst === k); });
   const s = SNIPS[k];
-  $('#instBody').innerHTML = (s.text ? `<div class="copy-wrap"><pre>${esc(s.text)}</pre><button class="copy" type="button">Copy</button></div>` : '') +
-    `<p class="hint">${esc(s.note)}</p>`;
+  $('#instBody').innerHTML = (s.text ? `<div class="position-relative"><pre class="bg-dark text-light rounded p-3 mb-0">${esc(s.text)}</pre><button class="copy btn btn-sm btn-secondary position-absolute top-0 end-0 m-2" type="button">Copy</button></div>` : '') +
+    `<p class="small text-body-secondary mt-2">${esc(s.note)}</p>`;
   const c = $('#instBody .copy');
   if (c) c.onclick = () => navigator.clipboard?.writeText(s.text).then(() => { c.textContent = 'Copied'; setTimeout(() => c.textContent = 'Copy', 1500); });
 }
@@ -316,13 +263,16 @@ function addLayers() {
   map.addLayer({id: 'precinct-in-line', type: 'line', source: 'precinct-in', paint: {'line-color': '#ffffff', 'line-width': 1.2}}, firstLabel);
   // A district level: every district that holds part of the ZIP is drawn whole, lightly tinted, with a closed
   // outline; its part of the ZIP is the same colour, strong. A ZIP inside one big district reads as a piece of it.
-  map.addLayer({id: 'whole-fill', type: 'fill', source: 'area-whole', paint: {'fill-color': ['get', '_color'], 'fill-opacity': 0.16}}, firstLabel);
+  // _f marks the district a link opened the map on (1) and the others beside it (0); unset when nothing is focused.
+  const isF = (v) => ['==', ['get', '_f'], v];
+  map.addLayer({id: 'whole-fill', type: 'fill', source: 'area-whole', paint: {'fill-color': ['get', '_color'],
+    'fill-opacity': ['case', isF(1), 0.4, isF(0), 0.06, 0.16]}}, firstLabel);
   map.addLayer({id: 'area-fill', type: 'fill', source: 'area', paint: {'fill-color': ['get', '_color'],
-    'fill-opacity': hov(0.6, 0.4)}}, firstLabel);
+    'fill-opacity': ['case', isF(0), 0.12, hov(0.6, 0.4)]}}, firstLabel);
   map.addLayer({id: 'zcta-fill', type: 'fill', source: 'zcta', paint: {'fill-color': '#000', 'fill-opacity': 0.03}}, firstLabel);
-  map.addLayer({id: 'area-line-casing', type: 'line', source: 'area-whole', paint: {'line-color': '#ffffff', 'line-width': 5.5},
+  map.addLayer({id: 'area-line-casing', type: 'line', source: 'area-whole', paint: {'line-color': '#ffffff', 'line-width': ['case', isF(1), 8, isF(0), 3.5, 5.5]},
     layout: {'line-join': 'round', 'line-cap': 'round'}});
-  map.addLayer({id: 'area-line', type: 'line', source: 'area-whole', paint: {'line-color': ['get', '_line'], 'line-width': 2.6},
+  map.addLayer({id: 'area-line', type: 'line', source: 'area-whole', paint: {'line-color': ['get', '_line'], 'line-width': ['case', isF(1), 4.8, isF(0), 1.4, 2.6]},
     layout: {'line-join': 'round', 'line-cap': 'round'}});
   map.addLayer({id: 'zcta-line', type: 'line', source: 'zcta', paint: {'line-color': '#111318', 'line-width': 3.2}, layout: {'line-join': 'round'}});
   map.addLayer({id: 'hl', type: 'line', source: 'hl', paint: {'line-color': '#0d6efd', 'line-width': 6, 'line-opacity': 0.55}});
@@ -343,7 +293,7 @@ function addLayers() {
     hoverId = f.id; hoverSrc = 'precinct'; setHover(hoverSrc, hoverId, true);
     map.getCanvas().style.cursor = 'pointer';
     const p = f.properties, d = p.districts ? JSON.parse(p.districts) : {};
-    const dl = LEVELS.map(l => d[l.key] && l.key !== 'county' ? `<div>${esc(l.label)}: ${esc(nameOf(d[l.key].id))}</div>` : '').join('');
+    const dl = LEVELS.map(l => d[l.key] && l.key !== 'county' && !d[l.key].id.startsWith(DC_WARD) ? `<div>${esc(l.label)}: ${esc(nameOf(d[l.key].id))}</div>` : '').join('');
     pop.setLngLat(e.lngLat).setHTML(`<div class="pop-t">${esc(p.name)}</div>
       <div>${p.share != null && p.share !== 'null' ? pct(+p.share) + ' of this ZIP’s residents' : ''}</div>
       <div>2020 population: ${fmt(p.population)}</div>
@@ -374,19 +324,20 @@ function setHover(src, id, on) {
 }
 const names = {};
 const nameOf = (id) => names[id] || id;
-const has = (data, key) => key === 'precinct' ? data.layers.precinct.features.length > 0 : (data.layers[key]?.features || []).length > 0;
+const has = (data, key) => (data.layers[key]?.features || []).length > 0;
 
 function draw(data) {
   if (!styleReady) { pending = data; return; }
-  map.getSource('precinct').setData(data.layers.precinct);
+  map.getSource('precinct').setData(data.layers.precinct || EMPTY);
   map.getSource('precinct-in').setData(data.layers.precinct_in_zip || EMPTY);
-  map.getSource('zcta').setData(data.layers.zcta);
+  // a ZIP's outline; for a point in Canada, the polling division's outline (drawn over the riding)
+  map.getSource('zcta').setData(data.zcta ? data.layers.zcta : data.layers.polling_division || EMPTY);
   map.getSource('hl').setData(EMPTY);
+  wide = !!data.focus;   // a link to a district opens on the whole district
   applyMode();
   if (marker) { marker.remove(); marker = null; }
   if (data.point) marker = new maplibregl.Marker({color: '#0d6efd'}).setLngLat([data.point.lon, data.point.lat]).addTo(map);
-  wide = false;
-  fit(data.bbox);
+  fit(data.focus ? data.focus.bbox : data.bbox);
   const tag = $('#maptag');
   tag.style.display = 'block';
   tag.textContent = matchMedia('(hover: none)').matches ? 'Tap anywhere to look up that spot.'
@@ -410,7 +361,7 @@ function colorsFor(key, count) {
 let wide = false;             // zoomed out to the whole district(s)
 function renderNote() {
   const note = $('#mapnote'), level = LEVELS.find(l => l.key === mode);
-  const wholes = level && lastData ? (lastData.layers[mode + '_whole']?.features || []) : [];
+  const wholes = level && lastData?.zcta ? (lastData.layers[mode + '_whole']?.features || []) : [];
   if (!wholes.length) { note.style.display = 'none'; return; }
   const zip = lastData.zcta.code, listed = (lastData.summary[mode] || []).length;
   const one = wholes.length === 1, p = wholes[0].properties, name = esc(titleOf(mode, p.name));
@@ -437,7 +388,7 @@ function renderNote() {
 function applyMode() {
   if (!styleReady || !lastData) return;
   const data = lastData, level = LEVELS.find(l => l.key === mode);
-  const areas = level ? (data.layers[mode] || EMPTY) : EMPTY, lines = level ? (data.layers[mode + '_whole'] || EMPTY) : EMPTY;
+  const areas = level ? (data.layers[mode] || EMPTY) : EMPTY, lines = level ? (data.layers[mode + '_whole'] || (data.zcta ? EMPTY : areas)) : EMPTY;
   const colors = level ? colorsFor(mode, areas.features.length) : [], colorOfArea = {};
   areas.features.forEach((f, i) => {
     const p = f.properties;
@@ -446,6 +397,8 @@ function applyMode() {
     p._label = p._title + (p.who ? '\n' + p.who : '');
   });
   lines.features.forEach(f => { f.properties._line = level.hex; f.properties._color = colorOfArea[f.id] || level.hex; });
+  const fid = level && data.focus && data.focus.level === mode ? data.focus.id : null;
+  for (const f of [...areas.features, ...lines.features]) { if (fid) f.properties._f = f.id === fid ? 1 : 0; else delete f.properties._f; }
   map.getSource('area').setData(areas);
   map.getSource('area-whole').setData(lines);
   // Names sit on each district's part of the ZIP; zoomed out to the whole districts, on the districts themselves.
@@ -458,7 +411,7 @@ function applyMode() {
   show(['precinct-fill', 'precinct-line', 'precinct-in-fill', 'precinct-in-line'], mode === 'precinct');
   show(['whole-fill', 'area-fill', 'area-line', 'area-line-casing', 'area-label'], !!level);
   renderNote();
-  show(['zcta-fill', 'zcta-line'], showZip);
+  show(['zcta-fill', 'zcta-line'], data.zcta ? showZip : mode === 'federal_electoral_district');
 }
 // "Ward 4" and "District 7" as stored; a bare "7" gets its level's word; a county keeps its name.
 function titleOf(key, name) {
@@ -477,24 +430,29 @@ function renderLegend(data) {
   const box = $('#layers');
   const listed = (k) => (data.summary[k] || []);
   const swatch = (colors) => `<span class="key"><i style="height:12px;background:linear-gradient(90deg,${colors.map((c, i) => `${c} ${i * 100 / colors.length}% ${(i + 1) * 100 / colors.length}%`).join(',')})"></i></span>`;
-  const rows = [['precinct', swatch(PALETTE.slice(0, 3)), 'Voting precincts', `${data.layers.precinct.features.length} touch this ZIP; faded outside it`, true]];
+  const ca = !data.zcta;
+  const rows = ca ? [] : [['precinct', swatch(PALETTE.slice(0, 3)), 'Voting precincts', `${data.layers.precinct.features.length} touch this ZIP; faded outside it`, true]];
   for (const l of LEVELS) {
+    if (!!l.ca !== ca) continue;
+    if (ca) { if (has(data, l.key)) rows.push([l.key, swatch([l.hex]), l.label, data.layers[l.key].features[0].properties.name, true]); continue; }
     const rs = listed(l.key), drawn = (data.layers[l.key]?.features || []).length;
-    if (!rs.length && LOCAL.has(l.key)) continue;   // no council or county board map on file here: say nothing
+    if (!(l.key in data.summary) || (!rs.length && LOCAL.has(l.key))) continue;   // not on file here (DC has no state legislature)   // no council or county board map on file here: say nothing
     const one = rs.length === 1 || drawn === 1;
     const first = rs[0] ? titleOf(l.key, rs[0].name) + (rs[0].officials?.length ? ' · ' + rs[0].officials.map(o => o.name).join(', ') : '') : '';
     const desc = !rs.length ? 'no data here' : one ? `all of this ZIP: ${first}` : `${rs.length} share this ZIP`;
-    rows.push([l.key, swatch(colorsFor(l.key, Math.max(1, Math.min(drawn, 3)))), l.plural, desc, drawn > 0]);
+    rows.push([l.key, swatch(colorsFor(l.key, Math.max(1, Math.min(drawn, 3)))), l.legend || l.plural, desc, drawn > 0]);
   }
-  if (!picked) mode = (data.layers.council_district?.features || []).length ? 'council_district' : 'precinct';
-  if (mode !== 'none' && !rows.some(r => r[0] === mode && r[4])) mode = 'precinct';
+  if (data.focus) { mode = data.focus.level; picked = true; }   // a link to a district colours the map by its level
+  else if (!picked && !ca) mode = (data.layers.council_district?.features || []).length ? 'council_district' : 'precinct';
+  if (mode !== 'none' && !rows.some(r => r[0] === mode && r[4])) mode = ca ? (rows[0]?.[0] || 'none') : 'precinct';
   box.querySelector('.lrows').innerHTML = `<div class="lhead">Colour the map by</div>` + rows.map(([k, key, label, desc, ok]) =>
-    `<label class="lrow${ok ? '' : ' empty'}"><input type="radio" name="mode" value="${k}" ${mode === k ? 'checked' : ''} ${ok ? '' : 'disabled'}>${key}<span class="lt">${esc(label)}<span class="ld">${esc(desc)}</span></span></label>`).join('') +
-    `<label class="lrow"><input type="radio" name="mode" value="none" ${mode === 'none' ? 'checked' : ''}><span class="key"></span><span class="lt">Nothing<span class="ld">just the street map</span></span></label>
-     <div class="lsep"></div>
-     <label class="lrow"><input type="checkbox" id="zipOn" ${showZip ? 'checked' : ''}><span class="key"><i style="height:3px;background:#111318"></i></span><span class="lt">ZIP ${esc(data.zcta.code)} outline<span class="ld">Census ZIP Code Tabulation Area</span></span></label>`;
+    `<label class="lrow${ok ? '' : ' empty'}"><input type="radio" class="form-check-input" name="mode" value="${k}" ${mode === k ? 'checked' : ''} ${ok ? '' : 'disabled'}>${key}<span class="lt">${esc(label)}<span class="ld">${esc(desc)}</span></span></label>`).join('') +
+    `<label class="lrow"><input type="radio" class="form-check-input" name="mode" value="none" ${mode === 'none' ? 'checked' : ''}><span class="key"></span><span class="lt">Nothing<span class="ld">just the street map</span></span></label>
+     ${ca ? '' : `<div class="lsep"></div>
+     <label class="lrow"><input type="checkbox" class="form-check-input" id="zipOn" ${showZip ? 'checked' : ''}><span class="key"><i style="height:3px;background:#111318"></i></span><span class="lt">ZIP ${esc(data.zcta.code)} outline<span class="ld">Census ZIP Code Tabulation Area</span></span></label>`}`;
   box.querySelectorAll('input[name="mode"]').forEach(r => r.onchange = () => setMode(r.value));
-  $('#zipOn').onchange = (e) => { showZip = e.target.checked; applyMode(); };
+  if (!ca) $('#zipOn').onchange = (e) => { showZip = e.target.checked; applyMode(); };
+  if (ca && !rows.length) { box.hidden = true; return; }   // nothing to choose between
   if (box.hidden) {   // first result: open on desktop, collapsed on phones
     box.hidden = false;
     if (window.innerWidth < 860) box.classList.add('closed');
@@ -515,39 +473,65 @@ function highlight(level, id) {
 
 // ---------- panel ----------
 let lastData = null, busy = false;
-function msg(text, kind) { const m = $('#msg'); m.className = 'msg' + (kind ? ' ' + kind : ''); m.innerHTML = text || ''; }
+function msg(text, kind) {
+  const m = $('#msg'); m.className = 'small mt-2 ' + (kind === 'err' ? 'text-danger' : 'text-body-secondary'); m.innerHTML = text || ''; m.hidden = !text;
+}
+// "At this spot": the districts at the point, who holds them, and the local government's links.
+function spotTable(data) {
+  const cards = (data.point.cards || []).filter(c => !/^(State|ZIP code)$/.test(c.label));
+  return !cards.length ? '' : `<h3>At this ${data.point.address ? 'address' : 'spot'}</h3><table class="table table-sm"><tbody>` + cards.map(c =>
+    `<tr><th scope="row" class="fw-normal text-body-secondary">${esc(c.label)}</th><td>${c.url ? `<a href="${esc(c.url)}"${c.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(c.name)}</a>` : esc(c.name)}${c.detail ? `<div class="small text-body-secondary">${esc(c.detail)}</div>` : ''}</td></tr>`).join('') + `</tbody></table>`;
+}
+function renderCalls(data) {
+  $('#callsTab').textContent = `What your agent sees (${data.calls.length} calls)`;
+  $('#calls').innerHTML = data.calls.map((c, i) => `<details class="call border rounded my-2"${i === 0 ? ' open' : ''}>
+    <summary><span class="tool">${esc(c.tool)}</span><span class="args">${esc(argStr(c.args))}</span><span class="ms">${c.ms} ms</span></summary>
+    <pre class="bg-dark text-light p-3 mb-0">${esc(JSON.stringify(c.result, null, 2))}</pre></details>`).join('');
+}
+function renderCanada(data) {   // a click in Canada: no ZIP, no precincts, just where the point is
+  $('#result').hidden = false;
+  $('#title').textContent = data.title;
+  $('#subtitle').textContent = data.where || '';
+  $('#zipnote').textContent = '';
+  $('#tab-geo').innerHTML = spotTable(data);
+  renderLegend(data);
+  renderCalls(data);
+}
 function render(data) {
   lastData = data;
+  if (!data.zcta) return renderCanada(data);
   const z = data.zcta;
   const extra = typeof z.extra === 'string' ? JSON.parse(z.extra) : (z.extra || {});
   $('#result').hidden = false;
-  $('#title').textContent = data.point?.address ? data.point.address : `ZIP ${z.code}`;
+  const fo = data.focus, fl = fo && LEVELS.find(l => l.key === fo.level);
+  if (fo) { showZip = false; zipHidden = true; } else if (zipHidden) { showZip = true; zipHidden = false; }   // the ZIP's outline would compete with the district's
+  $('#title').textContent = fo ? titleOf(fo.level, fo.name) : data.point?.address ? data.point.address : `ZIP ${z.code}`;
   const where = (z.full_name || '').replace(/^ZIP Code Tabulation Area \d+ \(|\)$/g, '');
-  $('#subtitle').innerHTML = (data.point?.address ? `In ZIP ${esc(z.code)} · ` : '') + `${esc(where)} · ${fmt(z.population)} residents (2020)` +
+  $('#subtitle').innerHTML = (fo ? `${esc(fl ? fl.label : '')}<br>The lists below are for one ZIP code inside it: ZIP ${esc(z.code)} · ` : '') + (data.point?.address ? `In ZIP ${esc(z.code)} · ` : '') + `${esc(where)} · ${fmt(z.population)} residents (2020)` +
     (extra.also_in ? ` · also crosses into ${esc(extra.also_in.join(', '))}` : '');
   $('#zipnote').textContent = z.note;
   const s = data.summary;
   let h = '';
   if (data.point) {   // the exact answer for this spot: its districts, who holds them, and the local government's links
-    const cards = (data.point.cards || []).filter(c => !/^(State|ZIP code)$/.test(c.label));
-    if (cards.length) h += `<h3>At this ${data.point.address ? 'address' : 'spot'}</h3><div class="cards">` + cards.map(c =>
-      `<div class="card"><span>${esc(c.label)}</span><b>${c.url ? `<a href="${esc(c.url)}"${c.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(c.name)}</a>` : esc(c.name)}</b>${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</div>`).join('') + `</div>`;
-    h += `<h3 class="big">In ZIP ${esc(z.code)} as a whole</h3>`;
+    h += spotTable(data);
+    h += `<h3 class="big border-top pt-3">In ZIP ${esc(z.code)} as a whole</h3>`;
   }
   const places = (s.place || []).filter(r => r.share >= 0.005);
   if (places.length) {
-    h += `<h3>Cities and towns</h3>` + places.map(r => row('place', r, '#1b1d22')).join('');
+    h += layerHead('place', 'Cities and towns', '', `<span class="sw" style="background:${LEVELS[0].hex}"></span>`, has(data, 'place'));
+    h += places.map(r => { names[r.id] = r.name; return row('place', r, LEVELS[0].hex); }).join('');
     const covered = places.reduce((a, r) => a + r.share, 0);
-    if (covered < 0.95) h += `<div class="hint">${pct(1 - covered)} of residents live outside city limits.</div>`;
+    if (covered < 0.95) h += `<div class="small text-body-secondary">${pct(1 - covered)} of residents live outside city limits.</div>`;
   } else if (s.place) {
-    h += `<h3>Cities and towns</h3><div class="legend-empty">Outside any city or Census-designated place.</div>`;
+    h += `<h3>Cities and towns</h3><div class="small text-body-secondary">Outside any city or Census-designated place.</div>`;
   }
   for (const l of LEVELS) {
+    if (l.key === 'place' || l.ca) continue;   // cities are listed above
     const rows = s[l.key] || [];
-    if (!rows.length && LOCAL.has(l.key)) continue;
+    if (!(l.key in s) || (!rows.length && LOCAL.has(l.key))) continue;
     h += layerHead(l.key, rows.length > 1 ? l.plural : l.label, rows.length ? '' : 'none', `<span class="sw" style="background:${l.hex}"></span>`, has(data, l.key));
     h += rows.length ? rows.map(r => { names[r.id] = r.name; return row(l.key, {...r, name: titleOf(l.key, r.name)}, l.hex); }).join('')
-      : `<div class="legend-empty">${l.key === 'state_house_district' && z.region === 'NE' ? 'Nebraska has a single-house legislature.' : 'No data here.'}</div>`;
+      : `<div class="small text-body-secondary">${l.key === 'state_house_district' && z.region === 'NE' ? 'Nebraska has a single-house legislature.' : 'No data here.'}</div>`;
   }
   const srcs = data.layers.precinct.features.map(f => f.properties.source_id);
   const vtd = srcs.filter(x => x === 'us-census-vtd-2020').length;
@@ -555,33 +539,35 @@ function render(data) {
   h += layerHead('precinct', `Precincts in this ZIP`, `${s.precinct.count}${kind}`, '<span class="sw box" style="background:linear-gradient(90deg,#8ecae6,#ffb703,#a7c957)"></span>', has(data, 'precinct'));
   const precincts = [...data.layers.precinct.features].sort((a, b) => (b.properties.share || 0) - (a.properties.share || 0));
   h += precincts.slice(0, 8).map(f => row('precinct', {id: f.id, name: f.properties.name, share: f.properties.share}, f.properties._color || '#8ecae6')).join('');
-  if (precincts.length > 8) h += `<div class="hint">…and ${precincts.length - 8} more on the map. Shares are of the ZIP's 2020 residents.</div>`;
+  if (precincts.length > 8) h += `<div class="small text-body-secondary">…and ${precincts.length - 8} more on the map. Shares are of the ZIP's 2020 residents.</div>`;
   $('#tab-geo').innerHTML = h;
   renderLegend(data);
   $('#tab-geo').querySelectorAll('input[name="modep"]').forEach(r => { r.checked = r.value === mode; r.onchange = () => setMode(r.value); });
-  $('#tab-geo').querySelectorAll('.row[data-id]').forEach(r => {
+  $('#tab-geo').querySelectorAll('.arow[data-id]').forEach(r => {
     r.onmouseenter = () => highlight(r.dataset.level, r.dataset.id);
     r.onmouseleave = () => highlight(null, null);
   });
-  $('#callsTab').textContent = `What your agent sees (${data.calls.length} calls)`;
-  $('#calls').innerHTML = data.calls.map((c, i) => `<details class="call"${i === 0 ? ' open' : ''}>
-    <summary><span class="tool">${esc(c.tool)}</span><span class="args">${esc(argStr(c.args))}</span><span class="ms">${c.ms} ms</span></summary>
-    <pre>${esc(JSON.stringify(c.result, null, 2))}</pre></details>`).join('');
+  renderCalls(data);
 }
 const argStr = (a) => '(' + Object.entries(a).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ') + ')';
 function layerHead(key, label, count, sw, ok) {
   return `<div class="layer-head"><span class="lh">${sw}${esc(label)}</span><span class="count">${esc(count)}</span>` +
-    (ok ? `<label class="onmap"><input type="radio" name="modep" value="${key}">On map</label>` : '') + `</div>`;
+    (ok ? `<label class="onmap"><input type="radio" class="form-check-input" name="modep" value="${key}">On map</label>` : '') + `</div>`;
 }
 function row(level, r, color) {
   const w = Math.max(0, Math.min(1, r.share || 0));
   const who = (r.officials || []).map(o => `${o.website ? `<a href="${esc(o.website)}" rel="nofollow noopener" target="_blank">${esc(o.name)}</a>` : esc(o.name)}${o.party ? ` (${esc(o.party[0])})` : ''}`).join(', ');
   const sub = [who, r.body ? esc(r.body) : ''].filter(Boolean).join(' · ');
-  return `<div class="row" data-level="${level}" data-id="${esc(r.id)}" title="${esc(r.id)}"><span class="name">${esc(r.name)}${sub ? `<small>${sub}</small>` : ''}</span>
+  return `<div class="arow" data-level="${level}" data-id="${esc(r.id)}" title="${esc(r.id)}"><span class="name">${esc(r.name)}${sub ? `<small>${sub}</small>` : ''}</span>
     <span class="bar" style="color:${color}"><i style="width:${(w * 100).toFixed(1)}%"></i></span><span class="pct">${pct(r.share)}</span></div>`;
 }
+$('#copyLink').onclick = () => {
+  const b = $('#copyLink'), done = (t) => { b.textContent = t; setTimeout(() => b.textContent = 'Copy link', 1500); };
+  navigator.clipboard?.writeText(shareUrl()).then(() => done('Copied'), () => done('Could not copy')) ?? done('Could not copy');
+};
 document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-selected', String(x === t)));
+  document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('active', x === t));
   $('#tab-geo').hidden = t.dataset.tab !== 'geo'; $('#tab-calls').hidden = t.dataset.tab !== 'calls';
 });
 
@@ -592,6 +578,7 @@ async function lookup(params, label, attempt = 0) {
   if (busy) { queued = [params, label]; msg(`Looking up ${esc(label)} next…`, 'busy'); return; }
   clearTimeout(retryTimer); retryTimer = null;   // a newer query replaces one waiting to retry
   busy = true;
+  $('#emptyhint').hidden = true;
   let retryIn = null;
   msg(`Looking up ${esc(label)}…`, 'busy');
   try {
@@ -613,16 +600,13 @@ async function lookup(params, label, attempt = 0) {
     }
     msg('');
     const colorOf = {};
-    data.layers.precinct.features.forEach((f, i) => { colorOf[f.id] = f.properties._color = PALETTE[i % PALETTE.length]; names[f.id] = f.properties.name; });
+    (data.layers.precinct?.features || []).forEach((f, i) => { colorOf[f.id] = f.properties._color = PALETTE[i % PALETTE.length]; names[f.id] = f.properties.name; });
     (data.layers.precinct_in_zip?.features || []).forEach(f => { f.properties._color = colorOf[f.id]; });
     render(data); draw(data);
     // With Google's tag on the page: count a finished lookup. Only its kind is sent, never the ZIP, address or point.
-    window.gtag?.('event', 'lookup_done', {lookup_type: 'zip' in params ? 'zip' : 'address' in params ? 'address' : 'point'});
+    window.gtag?.('event', 'lookup_done', {lookup_type: 'zip' in params ? 'zip' : 'address' in params ? 'address' : 'district' in params ? 'district' : 'point'});
     document.dispatchEvent(new Event('ba:lookup'));   // the feedback question may follow (feedback.py)
-    const u = new URL(location.href);
-    // window.__q is set only while Google's tag is on the page: then a looked-up point stays out of the address bar
-    u.search = new URLSearchParams('zip' in params ? {zip: params.zip} : window.__q !== undefined ? {} : {lat: (+data.point.lat).toFixed(6), lon: (+data.point.lon).toFixed(6)});
-    history.replaceState(null, '', u);
+    remember(data, params);
   } catch (e) {
     msg('Couldn’t reach the server. Check your connection and try again.', 'err');
   } finally {
@@ -630,6 +614,23 @@ async function lookup(params, label, attempt = 0) {
     if (queued) { const [p, l] = queued; queued = null; lookup(p, l); }
     else if (retryIn !== null) retryTimer = setTimeout(() => lookup(params, label, attempt + 1), retryIn);
   }
+}
+// A ZIP goes in the query (?zip=). A looked-up point (never the typed address) goes in the fragment, #lat=&lon=, which
+// is never sent to our server. window.__q exists only while Google's tag is on the page: its tag reads the whole
+// address, fragment included, so then the address bar is left alone and a reload finds the point in sessionStorage.
+const tagOn = window.__q !== undefined;
+const pointHash = (d) => '#lat=' + (+d.point.lat).toFixed(6) + '&lon=' + (+d.point.lon).toFixed(6);
+function remember(data, params) {
+  const zipLookup = 'zip' in params || !data.point;
+  try { if (zipLookup) sessionStorage.removeItem('ba:pt'); else if (tagOn) sessionStorage.setItem('ba:pt', pointHash(data)); } catch (e) {}
+  if (tagOn && !zipLookup) return;
+  history.replaceState(null, '', location.pathname + (zipLookup ? zipQuery(data) : '') + (zipLookup ? '' : pointHash(data)));
+}
+// A district id is not personal data, so ?district= stays in the address even with Google's tag on.
+const zipQuery = (d) => d.focus ? '?district=' + encodeURIComponent(d.focus.id).replace(/%3A/g, ':') : '?zip=' + encodeURIComponent(d.zcta.code);
+function shareUrl() {
+  const d = lastData;
+  return location.origin + '/demo' + (d.point ? pointHash(d) : zipQuery(d));
 }
 function submit(q) {
   q = q.trim();
@@ -642,11 +643,20 @@ function submit(q) {
 $('#f').onsubmit = (e) => { e.preventDefault(); submit($('#q').value); };
 document.querySelectorAll('#examples .chip').forEach(c => c.onclick = () => submit(c.dataset.q));
 const qs = new URLSearchParams(window.__q ?? location.search);
+const hs = new URLSearchParams((window.__h ?? location.hash).replace(/^#/, ''));
+if (!hs.get('lat') && !qs.get('zip') && !qs.get('address') && !qs.get('lat') && !qs.get('district')) {   // a reload with Google's tag on: the point kept for this tab
+  try {
+    const nav = performance.getEntriesByType('navigation')[0], saved = sessionStorage.getItem('ba:pt');
+    if (saved && nav && nav.type === 'reload') new URLSearchParams(saved.replace(/^#/, '')).forEach((v, k) => hs.set(k, v));
+  } catch (e) {}
+}
 let handed = null;   // an address typed on the home page or /lookup, passed here without going through a URL
 try { handed = sessionStorage.getItem('ba:q'); sessionStorage.removeItem('ba:q'); } catch (e) {}
 if (handed) submit(handed);
+else if (qs.get('district')) lookup({district: qs.get('district').trim()}, 'that district');
 else if (qs.get('zip')) submit(qs.get('zip'));
 else if (qs.get('address')) submit(qs.get('address'));
+else if (hs.get('lat') && hs.get('lon')) lookup({lat: hs.get('lat'), lon: hs.get('lon')}, `${hs.get('lat')}, ${hs.get('lon')}`);
 else if (qs.get('lat') && qs.get('lon')) lookup({lat: qs.get('lat'), lon: qs.get('lon')}, `${qs.get('lat')}, ${qs.get('lon')}`);
 })();
 </script>

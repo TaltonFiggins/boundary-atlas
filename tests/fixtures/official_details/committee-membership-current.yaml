@@ -1,0 +1,97 @@
+SSAP:
+- name: Jon Ossoff
+  party: minority
+  rank: 14
+  bioguide: O000174
+SSAP01:
+- name: Jon Ossoff
+  party: minority
+  rank: 7
+  bioguide: O000174
+SSAP22:
+- name: Jon Ossoff
+  party: minority
+  rank: 8
+  bioguide: O000174
+SSAP17:
+- name: Jon Ossoff
+  party: minority
+  rank: 6
+  bioguide: O000174
+SSAP08:
+- name: Jon Ossoff
+  party: minority
+  rank: 2
+  bioguide: O000174
+SSAP19:
+- name: Jon Ossoff
+  party: minority
+  rank: 1
+  title: Ranking Member
+  bioguide: O000174
+SSRA:
+- name: Jon Ossoff
+  party: minority
+  rank: 6
+  bioguide: O000174
+SLIN:
+- name: Jon Ossoff
+  party: minority
+  rank: 7
+  bioguide: O000174
+HSII:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 22
+  bioguide: B001323
+HSPW:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 25
+  bioguide: B001323
+HSSY:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 20
+  bioguide: B001323
+HSII06:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 13
+  title: Vice Chair
+  bioguide: B001323
+HSII15:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 5
+  bioguide: B001323
+HSPW05:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 13
+  bioguide: B001323
+HSPW07:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 5
+  bioguide: B001323
+HSPW14:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 13
+  bioguide: B001323
+HSSY18:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 4
+  bioguide: B001323
+HSSY20:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 8
+  bioguide: B001323
+HSSY21:
+- name: Nicholas J. Begich III
+  party: majority
+  rank: 5
+  bioguide: B001323

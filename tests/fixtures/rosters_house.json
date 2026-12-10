@@ -1,0 +1,26 @@
+{
+ "batchcomplete": "",
+ "query": {
+  "pages": {
+   "1": {
+    "pageid": 1,
+    "ns": 0,
+    "title": "2026 United States House of Representatives elections",
+    "revisions": [
+     {
+      "revid": 1001,
+      "parentid": 1000,
+      "timestamp": "2026-12-10T14:25:18Z",
+      "slots": {
+       "main": {
+        "contentmodel": "wikitext",
+        "contentformat": "text/x-wiki",
+        "*": "{{Short description|Synthetic fixture in the shape of the 2026 House elections article}}\n==Results==\n==Alabama==\n{{USCongressElectionTableHead|PVI=yes}}\n|-\n!{{ushr|NJ|8|X}}\n|{{shading PVI|D|10}}\n|{{sortname|Old|Eight}}\n|style=\"color:black;background-color:#B0CEFF\" |Democratic\n|[[2012 United States House of Representatives elections in New Jersey|2012]]\n|{{Party shading/Loss}} |Incumbent lost re-election.<ref name=\"x\"/><br/>'''Republican gain.'''\n|style=\"white-space: nowrap\" |{{plainlist}}\n*{{Party stripe|Republican Party (US)}}{{aye}} '''[[New Eight (politician)|New Eight]]''' (Republican) 50.5%\n*{{Party stripe|Democratic Party (US)}}[[Old Eight]] (Democratic) 49.5%\n{{endplainlist}}\n|-\n!rowspan=2 |{{ushr|NJ|10|X}}\n|rowspan=2 {{shading PVI|D|20}}\n|{{sortname|Test Rep|Ten}}\n|style=\"color:black;background-color:#B0CEFF\" |Democratic\n|[[2020 United States House of Representatives elections in New Jersey|2020]]\n|Incumbent re-elected.\n|rowspan=2 |{{plainlist}}\n*{{Party stripe|Democratic Party (US)}}{{Aye}} '''[[Test Rep Ten]]''' (Democratic) 70.1%\n*{{Party stripe|Republican Party (US)}}Someone Else (Republican) 29.9%\n{{endplainlist}}\n|-\n!{{ushr|NJ|11|X}}\n|{{shading PVI|D|5}}\n|{{sortname|Retiring|Eleven}}\n|style=\"background-color:#FFB6B6\" |Republican\n|[[2018 United States House of Representatives elections in New Jersey|2018]]\n|style=\"background:#DDDDDD\" |Incumbent retired to [[2026 Senate|run for U.S. Senate]].\n|style=\"white-space: nowrap\" |{{plainlist}}\n{{collapsible list|title={{small|General election:}}\n|{{Party stripe|Democratic Party (US)}}{{mby}} [[Cand A]] (Democratic) 40.0%\n|{{Party stripe|Republican Party (US)}}{{mby}} Cand B (Republican) 35.0%}}\n*{{small|'''Runoff:'''}}\n*{{Party stripe|Democratic Party (US)}}[[Cand A]] (Democratic)\n{{endplainlist}}\n|}\n\n==Guam==\n|-\n!{{ushr|GU|AL|X}}\n|x\n*{{Party stripe|Republican Party (US)}}{{aye}} '''Territory Person''' (Republican) 60%\n|}\n"
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

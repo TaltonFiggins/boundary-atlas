@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import html
 import ipaddress
 import json
 import math
@@ -34,12 +35,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from election_atlas import boundaries
+from election_atlas import boundaries, pages
 
 DETAILS = ("medium", "low")
 DISTRICT_LEVELS = ("congressional_district", "state_senate_district", "state_house_district")
 LOCAL_LEVELS = ("council_district", "county_district")   # city council wards/districts, county board districts
-AREA_LEVELS = (*LOCAL_LEVELS, "county", *DISTRICT_LEVELS)   # each can colour the map, one at a time
+AREA_LEVELS = ("place", *LOCAL_LEVELS, "county", *DISTRICT_LEVELS)   # each can colour the map, one at a time
 MAX_PRECINCTS = 400               # per ZIP (the densest ZCTAs touch ~150)
 MAX_PER_LEVEL = 6                 # districts drawn per level (largest population share first)
 MAX_COUNTIES = 4
@@ -50,6 +51,9 @@ MIN_PIECE_DEG2 = 2e-9             # ~20 m2: smaller scraps of a district inside 
 VERTEX_BUDGET = 600_000           # stored vertices the map may build when an agent would get a link
 GEOCODER = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
 ZIP_RE = re.compile(r"^[0-9]{5}$")   # ASCII digits only (\d would take fullwidth digits)
+FOCUS_LEVELS = ("council_district", "county_district", "congressional_district", "state_senate_district",
+                "state_house_district", "county", "place")   # what /demo?district= can open the map on
+DISTRICT_RE = re.compile(r"^[A-Za-z0-9:_-]{1,60}$")
 MAX_CLIENTS = 200_000             # rate-limit memory bound (least recently seen visitors are forgotten first)
 BUSY_ONE = "One lookup at a time: wait for the current one to finish."
 BUSY_ALL = "The demo is busy right now. Try again in a few seconds."
@@ -352,11 +356,13 @@ def _who(officials: list[dict]) -> list[dict]:
     return [{k: o[k] for k in ("name", "office", "party", "website", "note") if o.get(k)} for o in officials]
 
 
-def _area_layer(S, calls: Calls, rows: list[dict], detail: str, zip_shape, window, level: str) -> tuple[dict, dict]:
+def _area_layer(S, calls: Calls, rows: list[dict], detail: str, zip_shape, window, level: str,
+                keep: str | None = None) -> tuple[dict, dict]:
     """One district level for the map: (areas, wholes). Areas are each district's part inside the ZIP, with its name,
     who holds it and where to put the label; wholes are the same districts entire (with their box, for zooming out to
     one). The panel shows the get_boundaries call an agent would make; when that answer is a download link (a whole
-    at-large state), the map uses the stored shape instead."""
+    at-large state), the map uses the stored shape instead. `keep` is a district whose whole shape is drawn even if
+    none of it lies inside the ZIP."""
     areas, wholes = [], []
     for r in rows:
         gid = r["id"]
@@ -373,12 +379,24 @@ def _area_layer(S, calls: Calls, rows: list[dict], detail: str, zip_shape, windo
         if part is not None:
             areas.append({"type": "Feature", "id": gid, "geometry": _geojson(part),
                           "properties": {**props, "lx": round(label.x, 5), "ly": round(label.y, 5)}})
-        if whole is not None and part is not None:
+        if whole is not None and (part is not None or gid == keep):
             at = shapely.point_on_surface(max(shapely.get_parts(whole), key=lambda q: q.area))
             wholes.append({"type": "Feature", "id": gid, "geometry": _geojson(whole),
                            "properties": {**props, "bbox": [round(v, 5) for v in shape.bounds],
                                           "wx": round(at.x, 5), "wy": round(at.y, 5)}})
     return ({"type": "FeatureCollection", "features": areas}, {"type": "FeatureCollection", "features": wholes})
+
+
+DC_ABSENT = ("state_senate_district", "state_house_district")
+
+
+def _without_dc_state_rows(level: str, rows: list[dict], region: str, by_level: dict) -> list[dict]:
+    """DC's eight council wards are filed twice: as council districts and, because the Census counts them as the
+    state senate, as state_senate_district. When the council districts are present, the second copy is dropped
+    so the map lists each ward once."""
+    if level == "state_senate_district" and by_level.get("council_district"):
+        return [r for r in rows if not pages.is_dc_ward(r["id"])]
+    return rows
 
 
 def _zcta_row(S, code: str) -> dict:
@@ -418,7 +436,7 @@ def lookup_zcta(code: str, detail: str = "medium", calls: Calls | None = None, p
     layers = {"zcta": zfc, "precinct": pfc, "precinct_in_zip": _clip_to(pfc, zip_shape)}
     summary: dict[str, list] = {}
     held: dict[str, list] = defaultdict(list)
-    for o in S.officials_for([r["id"] for lvl in AREA_LEVELS for r in by_level.get(lvl, [])]):
+    for o in S.officials_for([r["id"] for lvl in AREA_LEVELS if lvl != "place" for r in by_level.get(lvl, [])]):
         held[o["geo_id"]].append(o)
     local_ids = [r["id"] for lvl in LOCAL_LEVELS for r in by_level.get(lvl, [])]
     bodies = {}   # 'San Francisco Board of Supervisors': whose district it is
@@ -427,6 +445,9 @@ def lookup_zcta(code: str, detail: str = "medium", calls: Calls | None = None, p
         bodies[gid] = " ".join(x for x in (ex.get("of"), ex.get("body")) if x)
     for level in AREA_LEVELS:
         cap = MAX_COUNTIES if level == "county" else MAX_PER_LEVEL
+        by_level[level] = _without_dc_state_rows(level, by_level.get(level, []), z["region"], by_level)
+        if level in DC_ABSENT and z["region"] == "DC" and not by_level[level]:
+            continue   # DC has no state legislature: its wards are listed once, as city council districts
         rows = [{"id": r["id"], "name": r["name"], "share": r["weight"], "relation": r["relation"],
                  **({"body": bodies[r["id"]]} if bodies.get(r["id"]) else {}),
                  **({"officials": _who(held[r["id"]])} if held.get(r["id"]) else {})} for r in by_level.get(level, [])]
@@ -436,7 +457,6 @@ def lookup_zcta(code: str, detail: str = "medium", calls: Calls | None = None, p
         drawn = [r for r in rows if r["share"] >= MIN_CONTEXT_SHARE][:cap]
         layers[level], layers[level + "_whole"] = _area_layer(S, calls, drawn, detail, zip_shape, window, level)
     vintages = sorted({f["properties"].get("vintage") for f in pfc["features"] if f["properties"].get("vintage")})
-    summary["place"] = [{"id": r["id"], "name": r["name"], "share": r["weight"]} for r in by_level.get("place", [])]
     summary["precinct"] = {"count": len(by_level.get("precinct", [])), "drawn": len(pfc["features"]),
                            "vintages": vintages}
     return {"zcta": {**z, "note": NOTE}, "bbox": bbox, "layers": layers,
@@ -455,9 +475,10 @@ def lookup_point(lat: float, lon: float, detail: str, calls: Calls, extra: dict 
         raise DemoError(loc["error"])
     z = next((r for r in loc["results"] if r["level"] == "zcta"), None)
     if not z:
+        if any(r["id"].startswith("ca:") for r in loc["results"]):
+            return lookup_canada(S, loc["results"], lat, lon, detail, calls, extra)
         if not any(r["id"].startswith("us:") for r in loc["results"]):
-            raise DemoError("That point isn't in the US part of the atlas. The demo maps US ZIP codes; the MCP "
-                            "API covers Canada too.", 404)
+            raise DemoError("That point isn't in the US or Canada, or it is in water.", 404)
         raise DemoError("That point isn't inside any ZIP Code Tabulation Area (it may be water or a large "
                         "unpopulated area).", 404)
     out = lookup_zcta(z["code"], detail, calls, point=(lat, lon))
@@ -468,6 +489,137 @@ def lookup_point(lat: float, lon: float, detail: str, calls: Calls, extra: dict 
         cards = []
     out["point"] = {"lat": lat, "lon": lon, "located": loc["results"], "cards": cards, **(extra or {})}
     return out
+
+def dc_council_for(gid: str) -> str:
+    """DC's wards are filed twice (see _without_dc_state_rows); a link to one as a state senate district opens on the
+    council district, which is the copy the map draws. Any other id comes back unchanged."""
+    n = pages.ward_no(gid) if pages.is_dc_ward(gid) else None
+    return f"{pages.DC_COUNCIL_PREFIX}{n}" if n else gid
+
+
+def _inside_zip(S, shape, calls: Calls) -> tuple[float, float, dict]:
+    """A point inside the district that has a ZIP Code Tabulation Area: (lat, lon, the locate_point answer). Tries the
+    interior label point of each part, largest first, then a grid across the district. Records the call that worked."""
+    parts = sorted(shapely.get_parts(shape), key=lambda q: -q.area)
+    spots = [shapely.point_on_surface(p) for p in parts[:6]]
+    w, s_, e, n = shape.bounds
+    spots += [p for p in (shapely.Point(w + (e - w) * (i + .5) / 6, s_ + (n - s_) * (j + .5) / 6)
+                          for i in range(6) for j in range(6)) if shape.contains(p)]
+    for p in spots:
+        lat, lon = round(p.y, 6), round(p.x, 6)
+        t = time.perf_counter()
+        loc = S.locate_point(lat, lon)
+        if loc.get("error"):
+            continue
+        if any(r["level"] == "zcta" for r in loc["results"]):
+            calls.items.append({"tool": "locate_point", "args": {"lat": lat, "lon": lon},
+                                "ms": round((time.perf_counter() - t) * 1000), "result": trim(loc)})
+            return lat, lon, loc
+    raise DemoError("No ZIP code area was found inside that district, so the map can't open on it.", 404)
+
+
+def lookup_district(gid: str, detail: str = "medium") -> dict:
+    """The answer for a link to one district: the ZIP answer for a spot inside it (as a point lookup builds it, but with
+    no pin and no `point`), plus `focus`, and the district itself always among the drawn layers. Call with _WORK held."""
+    S = _server()
+    asked = gid
+    row = None
+    for gid in dict.fromkeys((dc_council_for(asked), asked)):   # a DC ward: its council district, else as asked
+        row = S.db().execute("SELECT id, level, name FROM geographies WHERE id = ?", (gid,)).fetchone()
+        if row is not None:
+            break
+    if row is None or row["level"] not in FOCUS_LEVELS:
+        raise DemoError("No district with that id.", 404)
+    level = row["level"]
+    shape = boundaries.load(S.db(), [gid]).get(gid)
+    if shape is None:
+        raise DemoError("No boundary is stored for that district.", 404)
+    calls = Calls()
+    lat, lon, loc = _inside_zip(S, shape, calls)
+    code = next(r["code"] for r in loc["results"] if r["level"] == "zcta")
+    out = lookup_zcta(code, detail, calls, point=(lat, lon))
+    rows = out["summary"].setdefault(level, [])
+    mine = next((r for r in rows if r["id"] == gid), None)
+    if mine is None:   # its share of the ZIP is too small to be linked: listed, with no share
+        mine = {"id": gid, "name": row["name"], "share": 0.0, "relation": "overlaps"}
+        rows.append(mine)
+    layers = out["layers"]
+    drawn = all(any(f["id"] == gid for f in layers.get(k, {}).get("features", [])) for k in (level, level + "_whole"))
+    if not drawn:   # cut by MAX_PER_LEVEL or MIN_CONTEXT_SHARE (or it has no part inside the ZIP): draw it anyway
+        zip_shape = shapely.from_geojson(json.dumps(layers["zcta"]["features"][0]["geometry"]))
+        fresh, whole = _area_layer(S, calls, [mine], detail, zip_shape, _window(out["bbox"]), level, keep=gid)
+        for key, add in ((level, fresh), (level + "_whole", whole)):
+            fc = layers.setdefault(key, {"type": "FeatureCollection", "features": []})
+            fc["features"] = [f for f in fc["features"] if f["id"] != gid] + add["features"]
+    out["focus"] = {"id": gid, "level": level, "name": row["name"], "bbox": [round(v, 5) for v in shape.bounds]}
+    return out
+
+
+@functools.lru_cache(maxsize=64)
+def _cached_district(gid: str, detail: str) -> str:
+    return json.dumps(lookup_district(gid, detail), separators=(",", ":"))
+
+
+def check_district_id(gid: str) -> str:
+    gid = gid.strip()
+    if not DISTRICT_RE.fullmatch(gid):
+        raise DemoError("That isn't a district id. An id looks like us:council_district:1714000-42.")
+    parts = gid.split(":")
+    if len(parts) != 3 or parts[0] != "us" or parts[1] not in FOCUS_LEVELS:
+        raise DemoError("That isn't a district id the map can open on. It opens on a city council or county board district, a congressional, state senate or "
+                        "state house district, a county or a city, for example us:county:17031.")
+    return gid
+
+
+CA_LAYERS = ("federal_electoral_district", "polling_division")   # drawn for a point in Canada
+
+
+def _ca_layer(S, calls: Calls, r: dict, detail: str, level: str) -> dict | None:
+    """One Canadian district for the map, whole: a one-feature collection carrying its name, a label point and its
+    box. Light enough to send (simplified in proportion to its size, as the US districts are outside their window)."""
+    fc = get_boundaries(S, calls, r["id"], detail)
+    if fc and fc["features"]:
+        shape = shapely.from_geojson(json.dumps(fc["features"][0]["geometry"]))
+    else:
+        shape = boundaries.load(S.db(), [r["id"]]).get(r["id"])
+    if shape is None:
+        return None
+    whole = _whole(shape, None, detail)
+    if whole is None:
+        return None
+    at = shapely.point_on_surface(max(shapely.get_parts(whole), key=lambda q: q.area))
+    box = [round(v, 5) for v in shape.bounds]
+    props = {"id": r["id"], "level": level, "name": r["name"], "bbox": box, "lx": round(at.x, 5), "ly": round(at.y, 5),
+             "wx": round(at.x, 5), "wy": round(at.y, 5)}
+    return {"type": "FeatureCollection", "features": [{"type": "Feature", "id": r["id"], "geometry": _geojson(whole),
+                                                      "properties": props}]}
+
+
+def lookup_canada(S, rows: list[dict], lat: float, lon: float, detail: str, calls: Calls, extra: dict | None = None) -> dict:
+    """The answer for a point in Canada: the federal riding it falls in (and its polling division) drawn whole, plus the
+    same 'at this spot' rows /lookup shows. No ZIP, no precincts. Call with _WORK held."""
+    by = {}
+    for r in rows:
+        by.setdefault(r["level"], r)
+    layers: dict[str, dict] = {}
+    for level in CA_LAYERS:
+        if by.get(level):
+            fc = _ca_layer(S, calls, by[level], detail, level)
+            if fc:
+                layers[level] = fc
+    from election_atlas import lookup   # late import: lookup imports this module
+    try:
+        cards = lookup.describe(lat, lon)["items"]
+    except DemoError:
+        cards = []
+    first = next(iter(layers.values()), None)
+    pad = 0.01
+    bbox = first["features"][0]["properties"]["bbox"] if first else [lon - pad, lat - pad, lon + pad, lat + pad]
+    where = [by[k]["name"] for k in ("census_subdivision", "province") if by.get(k)]
+    name = (by.get("federal_electoral_district") or by.get("census_subdivision") or by.get("province") or {}).get("name", "Canada")
+    return {"country": "CA", "bbox": bbox, "layers": layers, "calls": calls.items,
+            "title": name, "where": " · ".join(dict.fromkeys(where)),
+            "point": {"lat": lat, "lon": lon, "located": rows, "cards": cards, **(extra or {})}}
 
 
 def geocode(address: str) -> dict:
@@ -482,20 +634,25 @@ def geocode(address: str) -> dict:
     matches = (data.get("result") or {}).get("addressMatches") or []
     if not matches:
         raise DemoError("The Census Geocoder found no match for that address. Try adding the city and state, "
-                        "or type a ZIP code.", 404)
+                        "or type a ZIP code. Typed addresses are US only; in Canada, the Use my location button on "
+                        "/lookup works.", 404)
     m = matches[0]
     return {"matched_address": m.get("matchedAddress"), "lat": float(m["coordinates"]["y"]),
             "lon": float(m["coordinates"]["x"])}
 
 
 def run_lookup(params: dict) -> dict:
-    """Validate and run one lookup (zip | address | lat+lon). Raises DemoError."""
+    """Validate and run one lookup (zip | address | lat+lon | district). Raises DemoError."""
     detail = params.get("detail") or "medium"
     if detail not in DETAILS:
         raise DemoError(f"The demo serves detail 'medium' or 'low' only (got {detail!r}).")
-    given = [k for k in ("zip", "address", "lat") if params.get(k)]
+    given = [k for k in ("zip", "address", "lat", "district") if params.get(k)]
     if len(given) != 1:
-        raise DemoError("Give exactly one of zip, address, or lat+lon.")
+        raise DemoError("Give exactly one of zip, address, lat+lon, or district.")
+    if params.get("district"):
+        gid = check_district_id(params["district"])
+        with _WORK:
+            return json.loads(_cached_district(gid, detail))
     if params.get("zip"):
         code = params["zip"].strip()
         if not ZIP_RE.match(code):
@@ -519,8 +676,8 @@ def run_lookup(params: dict) -> dict:
         lat, lon = float(params["lat"]), float(params.get("lon") or "")
     except (TypeError, ValueError):
         raise DemoError("lat and lon must both be numbers.")
-    if not (17 <= lat <= 72 and -180 <= lon <= -64) and not (51 <= lat <= 53 and 172 <= lon <= 180):
-        raise DemoError("The demo maps points in the US only.")
+    if not (17 <= lat <= 84 and -180 <= lon <= -52) and not (51 <= lat <= 53 and 172 <= lon <= 180):
+        raise DemoError("The demo maps points in the US and Canada only.")
     with _WORK:
         return lookup_point(round(lat, 6), round(lon, 6), detail, Calls())
 
@@ -560,8 +717,23 @@ def register(mcp) -> None:
         page = page.replace("__CTA_JSON__", json.dumps(cta).replace("<", "\\u003c").replace(">", "\\u003e"))
         from election_atlas import feedback, pages
         # first in the head, so a looked-up point is out of the address before anything else can read it
-        page = page.replace("<head>", "<head>" + pages.google_tag(hide_query=True), 1)
-        page = page.replace("__FEEDBACK__", feedback.widget_html(bootstrap=False, button=False))
+        tag = pages.google_tag(hide_query=True)
+        # With Google's tag on, the fragment is kept out of the address too (the tag reads all of it): saved in
+        # window.__h before the tag script, and not written back while the page is open (see remember() in demo.html)
+        keep = ("<script>window.__h=location.hash;if(/[#&](lat|lon)=/i.test(window.__h))"
+                "history.replaceState(null,'',location.pathname+location.search);</script>") if tag else ""
+        page = page.replace("<head>", "<head>" + keep + tag, 1)
+        # the site's top bar, with the map's own Support and Feedback links at its right end
+        bar = pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo", False),
+                            ("States", "/states", False), ("Add to your agent", "/#connect", False), ("llms.txt", "/llms.txt", False)])
+        # Inside the bar's own link list (before its closing tags), so they take its size and spacing. Support only
+        # when the owner has set a link; the page script adds the click count.
+        donate = (f'<a class="nav-link text-nowrap" id="donateTop" href="{html.escape(cta["donate_url"], quote=True)}" '
+                  'target="_blank" rel="noopener">Support</a>') if cta["donate_url"] else ""
+        extra = donate + '<button type="button" class="nav-link text-nowrap" id="fbTop" data-fb-open>Feedback</button>'
+        page = page.replace("__NAVBAR__", bar.replace("</div></div></div></nav>", extra + "</div></div></div></nav>"))
+        page = page.replace("__BOOTSTRAP__", pages.BOOTSTRAP)
+        page = page.replace("__FEEDBACK__", feedback.widget_html(bootstrap=True, button=False))
         return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
     @mcp.custom_route("/demo/api/lookup", methods=["GET", "POST"])
@@ -574,7 +746,7 @@ def register(mcp) -> None:
                     raise ValueError
             except Exception:
                 return JSONResponse({"error": "Send JSON: {\"address\": \"...\"}."}, status_code=400)
-        params = {k: (None if src.get(k) is None else str(src.get(k))) for k in ("zip", "address", "lat", "lon", "detail")}
+        params = {k: (None if src.get(k) is None else str(src.get(k))) for k in ("zip", "address", "lat", "lon", "district", "detail")}
         client = client_ip(request)
         ok, retry, reason = LIMITER.acquire(client)
         if not ok:
