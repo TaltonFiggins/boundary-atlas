@@ -380,3 +380,14 @@ def test_visits_to_district_pages_are_counted_apart(tmp_path, monkeypatch):
     assert s["pages"] == {"council-district": 1, "county-district": 1, "county": 1, "city": 1}
     assert s["bot_pages"] == {"GPTBot → council-district": 1}
     forget()
+
+
+def test_county_and_congressional_pages_link_to_their_own_outline_on_the_map(client):
+    assert 'href="/demo?district=us:county:34013">See it on the map' in client.get("/county/nj/essex").text
+    assert re.search(r'href="/demo\?district=us:congressional_district:34\d\d">See it on the map',
+                     client.get("/congressional-district/nj-08").text)
+
+
+def test_the_list_matching_table_scrolls_inside_its_own_box_on_a_phone(client):
+    t = client.get("/match").text
+    assert "<div class=table-responsive><table class=table><tr><th>Column</th>" in t

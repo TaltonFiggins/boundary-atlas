@@ -682,6 +682,7 @@ def cd_page(slug: str) -> str | None:
     towns = by.get("county_subdivision", [])
     body = f"""{c_html}<h1>{E(label)} ({E(short)})</h1><p class=lead>{E(answer)}</p>
 {facts_html([(f"{d['population']:,}", "residents (2020 Census)"), (str(len(counties)), "counties"), (f"{len(zips):,}", "ZIP codes"), (f"{len(by.get('precinct', [])):,}", "voting precincts")])}
+<p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/demo?district={E(d["id"])}">See it on the map</a><a class="btn btn-outline-secondary" href="/lookup">Find a district by address</a></p>
 {officials_html(site._server().find_officials(id=d["id"], state_legislators=False), "Who represents " + short)}
 <h2>Counties</h2><table class=table><tr><th>County</th><th class=text-end>Share of the county's residents in {E(short)}</th></tr>{county_rows}</table>
 <h2>ZIP codes</h2><p class=note>Percentages mark ZIPs only partly in {E(short)}: the share of that ZIP's residents inside it.</p>
@@ -1268,7 +1269,7 @@ def _gov_html(pid: str) -> str:
              (str(len(cds)), "congressional district" + ("s" if len(cds) != 1 else ""))]
     body = f"""{c_html}<h1>{E(label)}</h1><p class=lead>{E(answer)}</p>
 {facts_html(facts)}
-<p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/lookup">Find a {E(noun)} by address</a><a class="btn btn-outline-secondary" href="/local-districts#{E(c['region'].lower())}">Other places in {E(st['name'])}</a></p>
+<p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/demo?district={E(c["id"])}">See it on the map</a><a class="btn btn-outline-secondary" href="/lookup">Find a {E(noun)} by address</a><a class="btn btn-outline-secondary" href="/local-districts#{E(c['region'].lower())}">Other places in {E(st['name'])}</a></p>
 {''.join(tables)}
 {('<h2>Congressional district' + ('s' if len(cds) != 1 else '') + '</h2>' + table('congressional_district', cd_link)) if cds else ''}
 {officials_html(_without_local(site._server().find_officials(id=pid)), "Elected officials", show_share=True)}

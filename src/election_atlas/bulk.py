@@ -1122,13 +1122,13 @@ every other column comes back as you sent it. <a href="/privacy">Privacy</a>.</p
 <div id=m-out></div>
 <h2>What comes back</h2>
 <p>Your file, with these columns added after your own:</p>
-<table class=table><tr><th>Column</th><th>What it holds</th></tr>
+<div class=table-responsive><table class=table><tr><th>Column</th><th>What it holds</th></tr>
 <tr><td><code>match_status</code></td><td><code>matched</code>, <code>no_match</code> (the geocoder found no address, or more than one),
 <code>bad_input</code> (no usable address in the row) or <code>error</code> (the geocoder didn't answer; try the row again)</td></tr>
 <tr><td><code>match_note</code></td><td>Why a row was not matched, or that a match is close but not exact</td></tr>
 <tr><td><code>matched_address</code>, <code>lat</code>, <code>lon</code></td><td>The address as the U.S. Census Geocoder matched it, and its coordinates</td></tr>
 <tr><td><code>&lt;level&gt;_name</code>, <code>&lt;level&gt;_id</code></td><td>For each district you ticked, its name (<code>IL-07</code>, <code>Cook County</code>) and its Boundary Atlas id (<code>us:congressional_district:1707</code>)</td></tr>
-<tr><td><code>&lt;level&gt;_official</code>, <code>&lt;level&gt;_office</code></td><td>With officials: who holds the seat and the office. Two U.S. senators, or the members of a multi-member district, are separated by semicolons</td></tr></table>
+<tr><td><code>&lt;level&gt;_official</code>, <code>&lt;level&gt;_office</code></td><td>With officials: who holds the seat and the office. Two U.S. senators, or the members of a multi-member district, are separated by semicolons</td></tr></table></div>
 <p class=note>Rows keep their order. Cells added here that begin with =, +, - or @ get a leading apostrophe so a spreadsheet shows them as text; your own cells are not changed.
 Seats change after elections, and precincts change between them: check a sample before you rely on the file.</p>
 <h2>From code</h2>
