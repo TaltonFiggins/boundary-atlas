@@ -369,37 +369,108 @@ def nearest_geographies(lat: float, lon: float, level: str, limit: int = 5) -> d
     return {"approximate": True, "results": [{**_row(r), "distance_km": round(km(r), 2)} for r in ranked]}
 
 
+FRESHNESS_PAGE, FRESHNESS_MAX = 25, 100
+
+
+def _source_row(s: sqlite3.Row, notes: bool) -> dict:
+    age = _days_since(s["checked_at"])
+    d = {"source_id": s["id"], "name": s["name"], "publisher": s["publisher"], "vintage": s["vintage"],
+         "license": s["license"], "rows": s["row_count"], "fetched_at": s["fetched_at"],
+         "checked_at": s["checked_at"], "days_since_check": age,
+         "refresh_interval_days": s["refresh_interval_days"],
+         "overdue": age is None or age > s["refresh_interval_days"]}
+    if notes:
+        d["notes"] = s["notes"]
+    return d
+
+
 @mcp.tool(title="Data sources and freshness", annotations=RO)
-def data_freshness() -> dict:
-    """When each upstream dataset was last fetched and checked, what period it describes (vintage),
-    how often it is re-checked, and whether it is overdue. Includes the recent refresh history."""
+def data_freshness(source_id: str | None = None, query: str | None = None, overdue_only: bool = False,
+                   limit: int = FRESHNESS_PAGE, offset: int = 0) -> dict:
+    """When each upstream dataset was last fetched and checked, what period it describes (vintage), its licence,
+    how often it is re-checked, and whether it is overdue.
+
+    source_id: one source in full, with its notes and its refresh history (the `source_id` on any record).
+    query: words to find in a source's id, name or publisher, e.g. 'precincts nj', 'Elections Canada', 'Cook County'.
+    overdue_only: only the sources past their re-check date. Without source_id the answer is one page of sources
+    (limit up to 100, then offset) without their notes, with the totals and the latest refreshes."""
+    rows = [*db().execute("SELECT * FROM sources ORDER BY id"), *profiles.source_rows()]
+    if source_id:
+        one = next((s for s in rows if s["id"] == source_id), None)
+        if one is None:
+            return {"error": f"No source with id {source_id!r}. Find one with query, e.g. query='precincts nj'."}
+        log = [_row(r) for r in db().execute(
+            "SELECT source_id, started_at, finished_at, status, rows_upserted, message FROM refresh_log "
+            "WHERE source_id = ? ORDER BY id DESC LIMIT 10", (source_id,))]
+        return {"source": _source_row(one, notes=True), "recent_refreshes": log}
+    out = [_source_row(s, notes=False) for s in rows]
+    totals = {"sources": len(out), "overdue": sum(s["overdue"] for s in out)}
+    words = (query or "").lower().split()
+    if words:
+        def has(s: dict) -> bool:
+            text = f"{s['source_id']} {s['name']} {s['publisher']}".lower()
+            parts = set(re.split(r"[^a-z0-9]+", text))
+            # a short word must be a whole part ('nj' is the state, not two letters inside a web address)
+            return all(w in parts or (len(w) > 3 and w in text) for w in words)
+        out = [s for s in out if has(s)]
+    if overdue_only:
+        out = [s for s in out if s["overdue"]]
+    limit, offset = min(max(limit, 1), FRESHNESS_MAX), max(offset, 0)
+    page = out[offset:offset + limit]
+    res: dict[str, Any] = {"totals": totals, "matched": len(out), "offset": offset, "sources": page}
+    if offset + len(page) < len(out):
+        res["next_offset"] = offset + len(page)
+    if not offset:
+        res["recent_refreshes"] = [_row(r) for r in db().execute(
+            "SELECT source_id, started_at, finished_at, status, rows_upserted, message FROM refresh_log "
+            "ORDER BY id DESC LIMIT 10")]
+    return res
+
+
+VINTAGES_SHOWN = 3
+_LINK_LEVEL = "substr({c}, 4, instr(substr({c}, 4), ':') - 1)"   # the level inside an id like 'us:county:34013'
+_coverage: tuple[sqlite3.Connection, dict] | None = None      # the answer, and the connection it was read through
+
+
+def _coverage_counts() -> dict:
+    """The counts behind coverage_summary. They are two passes over the biggest tables, and the data only changes
+    when the server restarts, so the answer is kept for as long as the connection it was read through."""
+    global _coverage
+    conn = db()
+    if _coverage is not None and _coverage[0] is conn:
+        return _coverage[1]
+    levels: dict[tuple[str, str], dict] = {}
+    for r in conn.execute("SELECT country, level, vintage, COUNT(*) n, MAX(updated_at) last_change "
+                          "FROM geographies GROUP BY country, level, vintage"):
+        d = levels.setdefault((r["country"], r["level"]), {"country": r["country"], "level": r["level"], "n": 0,
+                                                             "by_vintage": [], "last_change": None})
+        d["n"] += r["n"]
+        if r["vintage"]:
+            d["by_vintage"].append((r["n"], r["vintage"]))
+        if r["last_change"] and (d["last_change"] is None or r["last_change"] > d["last_change"]):
+            d["last_change"] = r["last_change"]
     out = []
-    for s in [*db().execute("SELECT * FROM sources ORDER BY id"), *profiles.source_rows()]:
-        age = _days_since(s["checked_at"])
-        out.append({
-            "source_id": s["id"], "name": s["name"], "publisher": s["publisher"], "vintage": s["vintage"],
-            "license": s["license"], "rows": s["row_count"], "fetched_at": s["fetched_at"],
-            "checked_at": s["checked_at"], "days_since_check": age,
-            "refresh_interval_days": s["refresh_interval_days"],
-            "overdue": age is None or age > s["refresh_interval_days"], "notes": s["notes"],
-        })
-    log = [_row(r) for r in db().execute(
-        "SELECT source_id, started_at, finished_at, status, rows_upserted, message FROM refresh_log "
-        "ORDER BY id DESC LIMIT 25")]
-    return {"sources": out, "recent_refreshes": log}
+    for key in sorted(levels):
+        d = levels[key]
+        ranked = [v for _, v in sorted(d.pop("by_vintage"), key=lambda x: (-x[0], x[1]))]
+        d["vintages"] = ranked[:VINTAGES_SHOWN]              # the commonest first
+        if len(ranked) > VINTAGES_SHOWN:
+            d["vintage_count"] = len(ranked)
+        out.append({k: v for k, v in d.items() if v is not None})
+    links = conn.execute(
+        f"SELECT {_LINK_LEVEL.format(c='from_id')} AS from_level, {_LINK_LEVEL.format(c='to_id')} AS to_level, "
+        "COUNT(*) n, SUM(relation = 'overlaps') split FROM geo_links GROUP BY 1, 2 ORDER BY 1, 2")
+    answer = {"levels": out, "district_links": [_row(r) for r in links]}
+    _coverage = (conn, answer)
+    return answer
 
 
 @mcp.tool(title="Coverage summary", annotations=RO)
 def coverage_summary() -> dict:
-    """What's in the atlas: row counts by country and level, with the vintage of each layer."""
-    rows = db().execute(
-        "SELECT country, level, COUNT(*) n, GROUP_CONCAT(DISTINCT vintage) vintages, MAX(updated_at) last_change "
-        "FROM geographies GROUP BY country, level ORDER BY country, level")
-    links = db().execute(
-        "SELECT f.level AS from_level, t.level AS to_level, COUNT(*) n, SUM(l.relation = 'overlaps') split "
-        "FROM geo_links l JOIN geographies f ON f.id = l.from_id JOIN geographies t ON t.id = l.to_id "
-        "GROUP BY 1, 2 ORDER BY 1, 2")
-    return {"levels": [_row(r) for r in rows], "district_links": [_row(r) for r in links], "planned_levels": LEVELS}
+    """What's in the atlas: row counts by country and level, with the vintage of each layer. A level put together
+    from many sources (precincts, council districts) shows its three commonest vintages and how many there are;
+    data_freshness has each source."""
+    return {**_coverage_counts(), "planned_levels": LEVELS}
 
 
 profiles.register(mcp)   # the demographic_profile tool, only when atlas.profiles.db is there (see profiles.py)
@@ -999,13 +1070,13 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
 
 @mcp.tool(title="Send feedback", annotations=NOTE)
 def send_feedback(message: str, found_what_was_needed: bool | None = None, reply_to: str | None = None) -> dict:
-    """Send a note to the people who run Boundary Atlas: a place, district or official that is missing or wrong, or
-    a tool that was confusing. Use it when the user asks you to pass something on, or when this server could not give
-    what the user needed (say what was asked for, such as 'school board districts in Ohio').
+    """Send a note from the user to the people who run Boundary Atlas, when the user asks to pass something on: a
+    place, district or official that is missing or wrong, or a tool that was confusing.
 
-    The note is stored and read by a person; nothing is returned but a receipt. Leave out personal details (names,
-    street addresses, coordinates) unless the user wants them sent. found_what_was_needed: true or false, when you
-    know. reply_to: an email address, only when the user asks for a reply. Up to 4,000 characters, a few notes a day."""
+    The note is stored and read by a person; nothing is returned but a receipt. message: the note, up to 4,000
+    characters; personal details (names, street addresses, coordinates) belong in it only if the user wants them
+    sent. found_what_was_needed: true or false, when known. reply_to: an email address, when the user asks for a
+    reply. A few notes a day for each caller."""
     d, why = feedback.clean({"message": message, "email": reply_to or "",
                              "helpful": {True: "yes", False: "no"}.get(found_what_was_needed, "")})
     if d is None or not d["message"]:
@@ -1115,6 +1186,18 @@ feedback.register(mcp)  # the feedback pop-up's /api/feedback (see feedback.py)
 analytics.register(mcp)  # /stats, /stats.json behind STATS_KEY (see analytics.py)
 from election_atlas import results as _results  # noqa: E402  (kept beside its one use)
 _results.register(mcp)  # election_results tool, only when atlas.results.db is there (see results.py)
+
+
+def _title_in_annotations() -> None:
+    """Give every tool its display name in `annotations.title` as well as in the top-level `title`. Both are in the
+    MCP spec; Claude's connector directory reads the one in annotations and flags a tool without it. Runs after the
+    last tool is registered, so a tool added later gets it with no extra step."""
+    for tool in mcp._tool_manager.list_tools():
+        if tool.title and tool.annotations is not None and not tool.annotations.title:
+            tool.annotations = tool.annotations.model_copy(update={"title": tool.title})
+
+
+_title_in_annotations()
 
 
 # ---------- open access: per-IP limits for /mcp and anonymous downloads ----------
@@ -1345,6 +1428,7 @@ def main() -> None:
     import threading
     threading.Thread(target=demo.warm, daemon=True).start()
     threading.Thread(target=warm_guides, daemon=True, name="guide-warm").start()
+    threading.Thread(target=_coverage_counts, daemon=True, name="coverage-warm").start()
 
     from starlette.middleware.gzip import GZipMiddleware
     # GeoJSON compresses ~5x (a large Alaska ZIP's demo answer: 1.4 MB -> about 420 KB).

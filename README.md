@@ -69,7 +69,7 @@ Statewide precinct and provincial sources are listed in [`ingest/precinct_source
 | `lookup_address` | A US street address to its city, county, ZIP, districts and precinct (Census Geocoder, then `locate_point`); optionally its officials |
 | `locate_point` | Point-in-polygon: the precinct, county, town, districts, riding and polling division containing a lat/lon |
 | `nearest_geographies` | Nearest internal point to a lat/lon (approximate; prefer `locate_point`) |
-| `data_freshness` | Per-source fetched/checked times, vintage, refresh interval, overdue flag, refresh log |
+| `data_freshness` | Per-source fetched/checked times, vintage, licence, refresh interval, overdue flag, refresh log. A page of sources at a time, or one source in full by id |
 | `coverage_summary` | Row counts and vintages by level |
 | `send_feedback` | Send a note to the people who run the server: what was missing, wrong or confusing. The only tool that stores anything |
 

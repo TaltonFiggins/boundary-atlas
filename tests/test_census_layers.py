@@ -286,3 +286,45 @@ def test_old_local_patches_without_a_layer_name_still_apply(census_atlas, tmp_pa
     live = _base_atlas(tmp_path / "live.db")
     live.close()
     assert patch.apply(tmp_path / "live.db", out)["geographies"] == 1
+
+
+def test_data_freshness_pages_its_sources_and_gives_one_in_full(served):
+    first = served.data_freshness(limit=2)
+    assert len(first["sources"]) == 2 and first["next_offset"] == 2 and first["offset"] == 0
+    assert first["totals"]["sources"] == first["matched"] > 2 and "recent_refreshes" in first
+    assert all("notes" not in s for s in first["sources"])                    # the long notes come with one source
+    second = served.data_freshness(limit=2, offset=2)
+    assert second["sources"] and "recent_refreshes" not in second
+    assert not {s["source_id"] for s in first["sources"]} & {s["source_id"] for s in second["sources"]}
+    assert len(served.data_freshness(limit=5000)["sources"]) <= server.FRESHNESS_MAX
+    found = served.data_freshness(query="TIGER2026 unsd")                     # every word, any case
+    assert [s["source_id"] for s in found["sources"]] == ["us-census-tiger2026-unsd"] and found["matched"] == 1
+    assert found["totals"]["sources"] == first["totals"]["sources"]            # totals are of everything
+    assert served.data_freshness(query="no such publisher")["sources"] == []
+    assert served.data_freshness(query="un")["matched"] == 0                   # two letters inside 'unsd': not a match
+    assert served.data_freshness(query="us unsd")["matched"] == 1              # a short word matches a whole part
+    assert all(s["overdue"] for s in served.data_freshness(overdue_only=True)["sources"])
+    one = served.data_freshness(source_id="us-census-tiger2026-unsd")
+    assert one["source"]["source_id"] == "us-census-tiger2026-unsd" and "notes" in one["source"]
+    assert isinstance(one["recent_refreshes"], list)
+    assert "query" in served.data_freshness(source_id="nope")["error"]
+
+
+def test_coverage_summary_is_short_and_counted_once(served):
+    res = served.coverage_summary()
+    by = {(r["country"], r["level"]): r for r in res["levels"]}
+    unified = by[("US", "school_district_unified")]
+    assert isinstance(unified["vintages"], list) and 1 <= len(unified["vintages"]) <= server.VINTAGES_SHOWN
+    assert sum(r["n"] for r in res["levels"]) == served.db().execute("SELECT COUNT(*) FROM geographies").fetchone()[0]
+    joined = [tuple(r) for r in served.db().execute(
+        "SELECT f.level, t.level, COUNT(*), SUM(l.relation = 'overlaps') FROM geo_links l "
+        "JOIN geographies f ON f.id = l.from_id JOIN geographies t ON t.id = l.to_id GROUP BY 1, 2 ORDER BY 1, 2")]
+    assert [(r["from_level"], r["to_level"], r["n"], r.get("split", 0)) for r in res["district_links"]] == \
+        [(a, b, n, split or 0) for a, b, n, split in joined]                   # the level read from the id is the row's
+    assert res["planned_levels"] == server.LEVELS
+    assert served._coverage_counts() is served._coverage_counts()             # kept for the life of the connection
+    kept = served._coverage_counts()
+    again = connect(served.db().execute("PRAGMA database_list").fetchone()[2], readonly=True)
+    served._conn = again                                                      # a new connection is counted afresh
+    assert served._coverage_counts() is not kept and served._coverage_counts() == kept
+    again.close()

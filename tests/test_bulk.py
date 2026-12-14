@@ -602,7 +602,10 @@ def test_tool_is_registered_like_lookup_address():
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
     tool, single = tools["match_addresses"], tools["lookup_address"]
     assert tool.title == "Match a list of addresses"
-    assert tool.annotations == single.annotations and tool.annotations.read_only_hint and tool.annotations.open_world_hint
+    same = {"title"}   # each tool carries its own title in its annotations; everything else matches
+    assert tool.annotations.model_dump(exclude=same) == single.annotations.model_dump(exclude=same)
+    assert tool.annotations.read_only_hint and tool.annotations.open_world_hint
+    assert tool.annotations.title == tool.title
     assert server.match_addresses is bulk.match_addresses
     doc = " ".join(bulk.match_addresses.__doc__.split())
     assert doc.startswith("Batch address lookup, US addresses or points:") and "up to 50" in doc

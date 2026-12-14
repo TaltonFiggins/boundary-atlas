@@ -768,7 +768,10 @@ def test_every_tool_has_title_and_read_only_hint():
     assert len(tools) >= 12
     for t in tools:
         assert t.title, t.name
-        assert t.annotations and t.annotations.model_dump(by_alias=True)["readOnlyHint"] is (t.name != "send_feedback"), t.name
+        a = t.annotations.model_dump(by_alias=True)
+        assert a["readOnlyHint"] is (t.name != "send_feedback"), t.name
+        assert a["title"] == t.title, t.name   # Claude's connector directory reads the title from annotations
+    assert tools[0].annotations is not tools[1].annotations   # each tool has its own, not one shared object
 
 def test_privacy_page_and_llms_txt_agree(client, monkeypatch):
     monkeypatch.delenv("GOOGLE_TAG_ID", raising=False)
@@ -1534,6 +1537,8 @@ def test_send_feedback_tool_stores_a_note_from_an_agent(tracked, monkeypatch):
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
     a = tools["send_feedback"].annotations.model_dump(by_alias=True)
     assert a["readOnlyHint"] is False and a["destructiveHint"] is False and tools["send_feedback"].title == "Send feedback"
+    said = " ".join(tools["send_feedback"].description.split())
+    assert "when the user asks to pass something on" in said and "could not give" not in said   # never on its own
     assert "send_feedback" in c.get("/llms.txt").text and "send_feedback" in c.get("/llms-full.txt").text
     assert "send_feedback" in c.get("/").text and "send_feedback tool" in c.get("/privacy").text
 
