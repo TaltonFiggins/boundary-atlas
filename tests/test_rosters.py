@@ -335,3 +335,187 @@ def test_local_members_re_read_after_the_change_over_are_not_flagged(atlas):
     atlas.execute("UPDATE officials SET note = replace(note, '2026-11-20', '2027-01-05') WHERE id = 'us:official:local:1'")
     out = _view(atlas, ["us:council_district:3451000-1"], date(2027, 1, 6))
     assert "may_have_changed" not in out[0] and "may have changed" not in out[0]["note"]
+
+
+# ---------- statewide officers and state legislators elected 2026-11-03 (roster_officials) ----------
+
+def _roster(conn, *rows):
+    cols = ("id", "geo_id", "office", "name", "party", "status", "term_start", "term_end", "incumbent", "note", "source_id",
+            "as_of")
+    for r in rows:
+        r = {"party": None, "term_end": None, "incumbent": 0, "note": None, "source_id": "roster-statewide-officers-2026",
+             "as_of": "2026-12-17", **r}
+        conn.execute(f"INSERT INTO roster_officials ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                     [r.get(c) for c in cols])
+
+
+def test_governor_serving_until_successor_then_switches(atlas):
+    _roster(atlas,
+            dict(id="gov-old", geo_id="us:state:34", office="Governor", name="Old Governor", status="serving",
+                 term_start="2018-01-16", term_end="2027-01-19"),
+            dict(id="gov-new", geo_id="us:state:34", office="Governor", name="New Governor", status="elected",
+                 term_start="2027-01-19", term_end="2031-01-20"),
+            dict(id="ag", geo_id="us:state:34", office="Attorney General", name="Same AG", status="serving",
+                 term_start="2023-01-01", term_end="2031-01-01", note="Re-elected November 3, 2026."))
+    before = _view(atlas, ["us:state:34"], date(2027, 1, 18))
+    gov = {o["name"]: o for o in before if o["office"].startswith("Governor")}
+    assert gov["Old Governor"]["note"] == "Serving until January 19, 2027."
+    assert gov["New Governor"]["office"] == "Governor-elect" and gov["New Governor"]["status"] == "member-elect"
+    assert rosters.caveat(gov["New Governor"]) == "governor-elect, takes office January 19, 2027"
+    after = _view(atlas, ["us:state:34"], date(2027, 1, 19))
+    assert [(o["office"], o["name"]) for o in after if not o["office"].startswith("U.S.")] == [
+        ("Governor", "New Governor"), ("Attorney General", "Same AG")]
+    assert "status" not in next(o for o in after if o["name"] == "New Governor")
+
+
+def test_statewide_officers_sorted_after_senators(atlas, monkeypatch):
+    from election_atlas import server
+    monkeypatch.setattr(server, "db", lambda: atlas)
+    _roster(atlas, dict(id="sos", geo_id="us:state:34", office="Secretary of State", name="Sec", status="serving"),
+            dict(id="gov", geo_id="us:state:34", office="Governor", name="Zed Governor", status="serving"))
+    out = server.officials_for(["us:state:34"], today=BEFORE)
+    assert [o["office"] for o in out][-2:] == ["Governor", "Secretary of State"]
+    assert out[0]["office"].startswith("U.S. Senator")
+
+
+def test_legislator_winners_before_and_after_the_new_term(atlas):
+    src = "roster-state-legislators-elect-2026"
+    _roster(atlas,
+            dict(id="e1", geo_id="us:state_senate_district:34029", office="State Senator", name="Senator A",
+                 status="elected", term_start="2027-01-12", incumbent=1, source_id=src),
+            dict(id="e2", geo_id="us:state_house_district:34029", office="State Representative", name="New C",
+                 status="elected", term_start="2027-01-12", source_id=src))
+    g, h = "us:state_senate_district:34029", "us:state_house_district:34029"
+    before = _view(atlas, [g, h], date(2027, 1, 11))
+    a = next(o for o in before if o["name"] == "Senator A")
+    assert a["note"] == "Re-elected November 3, 2026; the new term begins January 12, 2027."
+    c = next(o for o in before if o["name"] == "Member C")
+    assert c["note"] == "Serving until January 12, 2027."
+    new = next(o for o in before if o["name"] == "New C")
+    assert new["office"] == "State Representative-elect" and new["takes_office"] == "2027-01-12"
+    after = _view(atlas, [g, h], date(2027, 1, 12))
+    assert sorted((o["office"], o["name"]) for o in after) == [("State Representative", "New C"), ("State Senator", "Senator A")]
+    assert all("may not show who won" not in (o.get("note") or "") for o in after)
+
+
+def test_undecided_legislative_race_keeps_the_sitting_member(atlas):
+    _roster(atlas, dict(id="u", geo_id="us:state_house_district:34029", office="State Representative", name=None,
+                        status="undecided", term_start="2027-01-12", source_id="roster-state-legislators-elect-2026"))
+    after = _view(atlas, ["us:state_house_district:34029"], date(2027, 1, 13))
+    assert [(o["name"], o.get("status")) for o in after] == [("Member C", None), ("Undecided", "undecided")]
+
+
+def test_statewide_rows_from_the_list(tmp_path):
+    p = tmp_path / "s.csv"
+    p.write_text("state,office,name,party,status,reelected,term_start,term_end,new_term_start,new_term_end,website,"
+                 "contact_url,phone,source_url,result_source_url,inauguration_rule,checked,notes\n"
+                 "NJ,Governor,Old Governor,D,serving,no,2018-01-16,2026-01-20,,,https://nj.gov,,,https://nj.gov,,,2026-12-17,\n"
+                 "NJ,Attorney General,Same AG,D,serving,yes,2023-01-01,2027-01-01,2027-01-01,2031-01-01,,,,,,,2026-12-17,\n"
+                 "NJ,Secretary of State,,,none,,,,,,,,,,,,2026-12-17,appointed\n"
+                 "NJ,Lieutenant Governor,Someone,D,elect,,,,,,,,,,,,2026-12-17,\n"
+                 "ZZ,Governor,Nobody,,serving,,,,,,,,,,,,2026-12-17,\n")
+    rows, problems = ingest.statewide_rows(p)
+    assert [r[0] for r in rows] == ["us:official:statewide:nj:governor:old-governor",
+                                    "us:official:statewide:nj:attorney-general:same-ag",
+                                    "us:official:statewide:nj:lt-governor:someone"]
+    assert rows[1][7] == "2031-01-01" and rows[1][12] == "Re-elected November 3, 2026."
+    assert len(problems) == 2 and "no start date" in problems[0] and "ZZ" in problems[1]
+
+
+def test_legislator_rows_key_to_named_and_numbered_districts(tmp_path):
+    p = tmp_path / "l.csv"
+    p.write_text("state,chamber,district,winner,party,status,incumbent_name,winner_is_incumbent,takes_office,source,"
+                 "source_url,source_revid_or_date,crosschecked,notes\n"
+                 "NJ,upper,29,Senator A,D,elected,Senator A,yes,,wp,u,2026-12-15,,\n"
+                 "MA,lower,3rd Barnstable,Some One,D,elected,,no,2027-01-06,wp,u,rev 5 2026-12-14,,\n"
+                 "NJ,upper,99,X,D,elected,,no,,wp,u,,,\n"
+                 "NJ,lower,29,,,vacant,,,,,,,,\n")
+    geos = [("us:state_senate_district:34029", "state_senate_district", "NJ", "State Senate District 29"),
+            ("us:state_house_district:25003", "state_house_district", "MA", "3rd Barnstable District")]
+    rows, problems = ingest.legislator_elect_rows(p, geos, {("NJ", "upper"): "2027-01-12"})
+    assert [(r[1], r[2], r[3], r[6], r[8]) for r in rows] == [
+        ("us:state_senate_district:34029", "State Senator", "Senator A", "2027-01-12", 1),
+        ("us:state_house_district:25003", "State Representative", "Some One", "2027-01-06", 0)]
+    assert rows[1][15] == "2026-12-14" and problems == ["line 4: NJ upper '99': no such district in the atlas"]
+
+
+# ---------- the staleness check (staleness.py, data_freshness) ----------
+
+def test_staleness_counts_each_kind(atlas):
+    from election_atlas import staleness
+    _roster(atlas, dict(id="gov-old", geo_id="us:state:34", office="Governor", name="Old Governor", status="serving",
+                        term_end="2027-01-19"))
+    r = staleness.check(atlas, date(2027, 1, 20), ids=True)
+    c = {k: v["count"] for k, v in r["by_category"].items()}
+    assert c["term_ended"] >= 1 and "Old Governor (Governor, us:state:34)" in r["by_category"]["term_ended"]["examples"]
+    # Congress members whose successor has taken office are not stale (the answer already shows the winner)
+    assert not any("Old Eight" in e for e in r["by_category"]["term_ended"]["examples"])
+    assert c["new_term_unconfirmed"] == 2           # NJ senate: Senator A, Senator B, no winners on file
+    assert c["local_may_have_changed"] == 1         # Newark council, read 2026-11-20
+    assert c["source_overdue"] == 12                # every source here was checked 2026-11-07 with a 7-day interval
+    assert r["flagged"] == 13                       # and the governor whose term ended
+    early = staleness.check(atlas, date(2026, 11, 10))
+    assert early["by_category"]["source_overdue"]["count"] == 0 and early["by_category"]["new_term_unconfirmed"]["count"] == 0
+    ahead = staleness.upcoming(atlas, date(2026, 12, 17))
+    assert ("2027-01-03", "members of Congress elected November 3, 2026 take office") in {(e["date"], e["what"]) for e in ahead}
+    assert any(e["date"] == "2027-01-12" and e.get("chambers") == ["NJ upper"] for e in ahead)
+
+
+def test_data_freshness_shows_the_officials_count(atlas, monkeypatch):
+    from election_atlas import server, staleness
+    monkeypatch.setattr(server, "db", lambda: atlas)
+    staleness._cache.clear()
+    r = server.data_freshness()
+    assert r["totals"]["officials"] == 12 and "officials_flagged" in r["totals"]
+    assert set(r["officials"]["by_category"]) == set(staleness.CATEGORIES)
+
+
+# ---------- local corrections (roster_officials rows for places, counties and their districts) ----------
+
+def test_local_correction_replaces_the_member_on_file(atlas):
+    src = "roster-local-officials-2026"
+    _roster(atlas, dict(id="c", geo_id="us:council_district:3451000-1", office="Councilmember", name="New One",
+                        status="serving", term_start="2026-12-01", source_id=src),
+            dict(id="m", geo_id="us:place:3451000", office="Mayor", name="Mayor M", status="serving", source_id=src))
+    out = _view(atlas, ["us:place:3451000", "us:council_district:3451000-1"], BEFORE)
+    assert sorted((o["office"], o["name"]) for o in out) == [("Councilmember", "New One"), ("Mayor", "Mayor M")]
+    assert all("may_have_changed" not in o for o in out)
+
+
+def test_local_mayor_elect_kept_beside_the_sitting_mayor(atlas):
+    src = "roster-local-officials-2026"
+    _roster(atlas, dict(id="b", geo_id="us:place:3451000", office="Mayor", name="Sitting S", status="serving",
+                        term_end="2027-01-02", source_id=src),
+            dict(id="e", geo_id="us:place:3451000", office="Mayor", name="Elect E", status="elect",
+                 term_start="2027-01-02", source_id=src))
+    out = _view(atlas, ["us:place:3451000"], date(2026, 12, 20))
+    assert sorted((o["office"], o["name"]) for o in out) == [("Mayor", "Sitting S"), ("Mayor-elect", "Elect E")]
+    elect = next(o for o in out if o["name"] == "Elect E")
+    assert "November 3" not in elect["note"] and "January 2, 2027" in elect["note"]
+    assert [(o["office"], o["name"]) for o in _view(atlas, ["us:place:3451000"], BEFORE)] == [("Mayor", "Elect E")]
+
+
+def test_local_rows_from_the_list(tmp_path):
+    p = tmp_path / "l.csv"
+    p.write_text("geo_id,office,name,party,status,term_start,term_end,website,contact_url,phone,source_url,checked,notes\n"
+                 "us:place:3451000,Mayor,Mayor M,,serving,,,https://newark.gov,,,https://newark.gov,2026-12-17,\n"
+                 "us:place:9999999,Mayor,Nobody,,serving,,,,,,,2026-12-17,\n"
+                 "us:state:34,Governor,Nope,,serving,,,,,,,2026-12-17,\n"
+                 "us:place:3451000,Mayor,Mayor M,,serving,,,,,,,2026-12-17,\n")
+    rows, problems = ingest.local_official_rows(p, {"us:place:3451000", "us:state:34"})
+    assert [r[0] for r in rows] == ["us:official:local:us-place-3451000:mayor:mayor-m"]
+    assert rows[0][13] == "roster-local-officials-2026" and rows[0][10] == "https://newark.gov"
+    assert len(problems) == 3
+
+
+def test_county_wide_official_shown_at_a_point(atlas, monkeypatch):
+    from election_atlas import server
+    monkeypatch.setattr(server, "db", lambda: atlas)
+    monkeypatch.setattr(server, "locate_point", lambda lat, lon, levels: {"results": [
+        {"id": g} for g in ("us:state:34", "us:county:34013") if ("county" in levels or g != "us:county:34013")]})
+    atlas.execute("INSERT INTO geographies (id, country, level, code, name, parent_id, region, source_id, updated_at) "
+                  "VALUES ('us:county:34013', 'US', 'county', '34013', 'Essex County', 'us:state:34', 'NJ', 'src', '2026-11-07')")
+    _roster(atlas, dict(id="x", geo_id="us:county:34013", office="County Executive", name="Exec E", status="serving",
+                        source_id="roster-local-officials-2026"))
+    out = server.find_officials(lat=40.7, lon=-74.2)
+    assert ("County Executive", "Exec E") in [(o["office"], o["name"]) for o in out["officials"]]

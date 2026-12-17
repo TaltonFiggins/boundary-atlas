@@ -9,7 +9,7 @@
 <meta property="og:image" content="/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5eff'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
-<meta name="description" content="Free MCP server of US and Canadian boundaries. Type a ZIP code or address and see its city, county, congressional and legislative districts and voting precincts: what your AI agent gets from Boundary Atlas.">
+<meta name="description" content="Type a US address: the officials who represent it, by name with phone and website, and every district it sits in (city, county, congressional, state legislative, precinct), on a map. Free; also an MCP server for Claude, ChatGPT and Cursor.">
 <link rel="stylesheet" href="__BOOTSTRAP__">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -78,10 +78,13 @@ main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 420p
   padding: 6px 10px; font-size: 12px; color: var(--bs-secondary-color); display: none; max-width: calc(100% - 20px); }
 @media (max-width: 860px) {
   body { display: block; height: auto; }
-  main { display: block; }
-  #search, #panel { border-right: 0; }
-  #map { height: 55vh; }
-  #panel { overflow: visible; }
+  /* On a phone the answer for an address comes before the map: the panel's parts become items of the page. */
+  main { display: flex; flex-direction: column; }
+  #search { border-right: 0; }
+  #panel { display: contents; }
+  #answer { order: 1; }
+  #map { order: 2; flex: none; height: 55vh; }
+  #panel > :not(#answer) { order: 3; }
   #resultTabs { position: static; }
   #mapnote { top: 48px; }
   #layers:not(.closed) ~ #mapnote { display: none !important; }   /* the open Layers box would cover it */
@@ -109,6 +112,8 @@ __NAVBAR__
   <div id="map"><div id="layers" hidden><button type="button" aria-expanded="true">Layers</button><div class="lrows"></div></div><div id="mapnote"></div><div id="maptag"></div></div>
   <div id="panel">
 
+    <div id="answer" class="p-3 border-bottom" hidden></div>
+
     <div id="result" hidden>
       <div class="p-3 border-bottom">
         <div class="d-flex align-items-start justify-content-between gap-2">
@@ -132,8 +137,8 @@ __NAVBAR__
     <p id="emptyhint" class="p-3 mb-0 border-bottom">Pick an example above, or type a ZIP code or a street address, or click the map.</p>
 
     <div class="p-3 border-bottom" id="get">
-      <h2 class="h5">Add the whole atlas to your agent. Free.</h2>
-      <div class="small text-body-secondary">One MCP server for every election map you build. No key, no sign-up.</div>
+      <h2 class="h5">Add it to Claude, ChatGPT or Cursor. Free.</h2>
+      <div class="small text-body-secondary">Ask your assistant about any address: every district and the officials by name. No key, no sign-in.</div>
       <ul class="small mt-2 ps-3">
         <li><b>Current precincts</b> for about 92% of the US population (2020 Census VTDs elsewhere), plus every county and town</li>
         <li><b>Congressional and state legislative districts</b> in force for Nov 3, 2026, including the mid-decade redraws</li>
@@ -482,6 +487,40 @@ function spotTable(data) {
   return !cards.length ? '' : `<h3>At this ${data.point.address ? 'address' : 'spot'}</h3><table class="table table-sm"><tbody>` + cards.map(c =>
     `<tr><th scope="row" class="fw-normal text-body-secondary">${esc(c.label)}</th><td>${c.url ? `<a href="${esc(c.url)}"${c.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(c.name)}</a>` : esc(c.name)}${c.detail ? `<div class="small text-body-secondary">${esc(c.detail)}</div>` : ''}</td></tr>`).join('') + `</tbody></table>`;
 }
+// The answer for an address or a clicked spot in the US: who represents it and how to reach them, then its districts.
+const spotCards = (data) => (data.point?.cards || []).filter(c => !/^(State|ZIP code)$/.test(c.label));
+function renderAnswer(data) {
+  const el = $('#answer'), cards = data.zcta ? spotCards(data) : [];   // a click in Canada keeps its table in the panel
+  el.hidden = !cards.length;
+  if (!cards.length) { el.innerHTML = ''; return; }
+  const who = cards.filter(c => c.kind === 'official'), rest = cards.filter(c => c.kind !== 'official');
+  const reach = (c) => [
+    ...(c.detail || '').split(' · ').filter(x => x && x !== c.phone).map(esc),
+    c.phone ? `<a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ''))}">${esc(c.phone)}</a>` : '',
+    c.url ? `<a href="${esc(c.url)}" rel="nofollow noopener" target="_blank">Website</a>` : '',
+    c.contact ? `<a href="${esc(c.contact)}" rel="nofollow noopener" target="_blank">Contact form</a>` : ''].filter(Boolean).join(' · ');
+  el.innerHTML = `<div class="d-flex align-items-start justify-content-between gap-2">
+      <h2 class="h5 mb-0">${data.point.address ? esc(data.point.address) : 'This spot on the map'}</h2>
+      <button type="button" id="copyAnswer" class="btn btn-sm btn-outline-secondary text-nowrap">Copy the answer</button></div>` +
+    (who.length ? `<h3>Who represents ${data.point.address ? 'this address' : 'this spot'}</h3><ul class="list-unstyled mb-0">` + who.map(c =>
+      `<li class="py-1"><span class="fw-semibold">${esc(c.name)}</span> <span class="text-body-secondary">${esc(c.label)}</span>` +
+      (reach(c) ? `<div class="small text-body-secondary">${reach(c)}</div>` : '') + `</li>`).join('') + `</ul>` : '') +
+    `<h3>Districts</h3><table class="table table-sm mb-2"><tbody>` + rest.map(c =>
+      `<tr><th scope="row" class="fw-normal text-body-secondary">${esc(c.label)}</th><td>${c.url ? `<a href="${esc(c.url)}"${c.external ? ' rel="nofollow noopener" target="_blank"' : ''}>${esc(c.name)}</a>` : esc(c.name)}${c.detail ? `<div class="small text-body-secondary">${esc(c.detail)}</div>` : ''}</td></tr>`).join('') + `</tbody></table>
+    <a class="btn btn-sm btn-primary" href="#get">Add to Claude, ChatGPT or Cursor</a>`;
+  $('#copyAnswer').onclick = () => {
+    const b = $('#copyAnswer'), done = (t) => { b.textContent = t; setTimeout(() => b.textContent = 'Copy the answer', 1500); };
+    navigator.clipboard?.writeText(answerText(data)).then(() => done('Copied'), () => done('Could not copy')) ?? done('Could not copy');
+  };
+}
+// The answer as plain text, to paste into a message. No link to this lookup: the address and the point stay out of URLs.
+function answerText(data) {
+  const cards = spotCards(data), who = cards.filter(c => c.kind === 'official'), rest = cards.filter(c => c.kind !== 'official');
+  return [data.point.address || '',
+    ...(who.length ? ['Officials', ...who.map(c => `${c.label}: ` + [c.name, c.phone, c.url].filter(Boolean).join(', '))] : []),
+    'Districts', ...rest.filter(c => c.kind !== 'link').map(c => `${c.label}: ${c.name}`),
+    `Source: Boundary Atlas, ${location.origin}`].filter(Boolean).join('\n');
+}
 function renderCalls(data) {
   $('#callsTab').textContent = `What your agent sees (${data.calls.length} calls)`;
   $('#calls').innerHTML = data.calls.map((c, i) => `<details class="call border rounded my-2"${i === 0 ? ' open' : ''}>
@@ -494,6 +533,7 @@ function renderCanada(data) {   // a click in Canada: no ZIP, no precincts, just
   $('#subtitle').textContent = data.where || '';
   $('#zipnote').textContent = '';
   $('#tab-geo').innerHTML = spotTable(data);
+  renderAnswer(data);
   renderLegend(data);
   renderCalls(data);
 }
@@ -505,17 +545,15 @@ function render(data) {
   $('#result').hidden = false;
   const fo = data.focus, fl = fo && LEVELS.find(l => l.key === fo.level);
   if (fo) { showZip = false; zipHidden = true; } else if (zipHidden) { showZip = true; zipHidden = false; }   // the ZIP's outline would compete with the district's
-  $('#title').textContent = fo ? titleOf(fo.level, fo.name) : data.point?.address ? data.point.address : `ZIP ${z.code}`;
+  $('#title').textContent = fo ? titleOf(fo.level, fo.name) : `ZIP ${z.code}`;   // an address is the heading of its answer, above
+  renderAnswer(data);
   const where = (z.full_name || '').replace(/^ZIP Code Tabulation Area \d+ \(|\)$/g, '');
-  $('#subtitle').innerHTML = (fo ? `${esc(fl ? fl.label : '')}<br>The lists below are for one ZIP code inside it: ZIP ${esc(z.code)} · ` : '') + (data.point?.address ? `In ZIP ${esc(z.code)} · ` : '') + `${esc(where)} · ${fmt(z.population)} residents (2020)` +
+  $('#subtitle').innerHTML = (fo ? `${esc(fl ? fl.label : '')}<br>The lists below are for one ZIP code inside it: ZIP ${esc(z.code)} · ` : '') + `${esc(where)} · ${fmt(z.population)} residents (2020)` +
     (extra.also_in ? ` · also crosses into ${esc(extra.also_in.join(', '))}` : '');
   $('#zipnote').textContent = z.note;
   const s = data.summary;
   let h = '';
-  if (data.point) {   // the exact answer for this spot: its districts, who holds them, and the local government's links
-    h += spotTable(data);
-    h += `<h3 class="big border-top pt-3">In ZIP ${esc(z.code)} as a whole</h3>`;
-  }
+  if (data.point) h += `<p class="small text-body-secondary mb-0">The lists below are for ZIP ${esc(z.code)} as a whole, not only this ${data.point.address ? 'address' : 'spot'}.</p>`;
   const places = (s.place || []).filter(r => r.share >= 0.005);
   if (places.length) {
     h += layerHead('place', 'Cities and towns', '', `<span class="sw" style="background:${LEVELS[0].hex}"></span>`, has(data, 'place'));

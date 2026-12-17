@@ -407,3 +407,14 @@ def test_server_json_matches_the_server():
     assert 1 <= len(j["description"]) <= 100
     for words in ("elected officials", "address lookup", "city council districts"):
         assert words in j["description"]
+
+
+def test_canadian_address_is_not_matched_to_a_us_city(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(demo.urllib.request, "urlopen", lambda *a, **k: sent.append(a) or 1 / 0)
+    for a in ("453 W 12th Ave, Vancouver, BC", "100 Queen St W, Toronto, ON M5H 2N2", "10 Main St, Calgary, Alberta"):
+        r = client.get("/v1/address", params={"address": a})
+        assert r.status_code == 404 and "Canadian address" in r.json()["error"], a
+    assert sent == []   # never sent to the US geocoder
+    for a in ("1 Main St, Ontario, CA 91764", "500 Ontario St, Chicago, IL 60611", "1 Alberta St, Portland, OR"):
+        assert not demo.CANADA.search(a), a

@@ -32,8 +32,17 @@ REPO = "https://github.com/TaltonFiggins/boundary-atlas"
 BOOTSTRAP_PATH = "/assets/bootstrap-5.3.3.min.css"   # pages.BOOTSTRAP links it
 SUPPORT_CLICK_PATH = "/api/support-click"   # pinged when a visitor clicks a Support link; analytics.py counts it
 
+# The one job, said the same way on the home page, in llms.txt and in the structured data.
+JOB = ("Boundary Atlas takes a US address and returns every district it sits in (city, county, ZIP code, "
+       "congressional district, state senate and state house districts, voting precinct) and names the officials who "
+       "represent it.")
+FREE = "It is free: no key, no sign-in."
+
 # What people ask an assistant, answered from what the atlas actually holds. Shown on the page and as FAQPage JSON-LD.
 FAQ = [
+    ("What is Boundary Atlas?",
+     JOB + " " + FREE + " Type an address on the home page, or add the server address {mcp} to Claude, ChatGPT or "
+     "Cursor and ask there."),
     ("Is there an MCP server for US boundaries like cities, ZIP codes, counties and districts?",
      "Yes. Boundary Atlas is a free MCP server of US and Canadian boundaries: cities and towns, ZIP codes, counties, "
      "towns and townships, congressional and state legislative districts, and voting precincts, plus Canadian "
@@ -204,13 +213,19 @@ def llms_txt() -> str:
     donate = os.environ.get("DONATE_URL", "")
     return f"""# Boundary Atlas
 
-> Free MCP server of US and Canadian boundaries: cities and towns, ZIP codes (Census ZCTAs), counties, towns and
-> townships, congressional and state legislative districts (the maps in force for the Nov 3, 2026 election) and voting
-> precincts, plus Canadian provinces, federal ridings, polling divisions and provincial districts. Find what contains
-> any address or point, cross between them with population shares (ZIP to city, county or district), and get
-> polygon boundaries as GeoJSON. Every record carries its source, licence and freshness.
+> {JOB} {FREE}
+> Add it to Claude, ChatGPT or Cursor with the server address {mcp}. A person can type an address at {base}/.
 
-Connect any MCP client to {mcp} (streamable HTTP). No key, no sign-up. Limits per IP address: {per_minute} requests a
+Officials named: U.S. Representative and Senators (and members-elect), state senator and representative, and the
+mayor, city council member and county board member where they are on file.
+
+Behind that is an MCP server of US and Canadian boundaries: cities and towns, ZIP codes (Census ZCTAs), counties,
+towns and townships, congressional and state legislative districts (the maps in force for the Nov 3, 2026 election)
+and voting precincts, plus Canadian provinces, federal ridings, polling divisions and provincial districts. Find what
+contains any address or point, cross between them with population shares (ZIP to city, county or district), and get
+polygon boundaries as GeoJSON. Every record carries its source, licence and freshness.
+
+Connect any MCP client to {mcp} (streamable HTTP). No key, no sign-in. Limits per IP address: {per_minute} requests a
 minute, {per_day:,} a day, 4 at once.
 
 ## Docs
@@ -277,9 +292,11 @@ def llms_full_txt() -> str:
     faq = "\n\n".join(f"**{q}**\n{a.format(mcp=mcp, per_minute=per_minute, per_day=f'{per_day:,}')}" for q, a in FAQ)
     return f"""# Boundary Atlas: full guide for agents
 
-> Free MCP server of US and Canadian boundaries (cities, ZIP codes, counties, districts, precincts, ridings).
-> MCP endpoint: {mcp} (streamable HTTP, no key).
-> Home: {base}/ · Map demo: {base}/demo
+> {JOB} {FREE}
+> Add it to Claude, ChatGPT or Cursor with the server address {mcp} (MCP, streamable HTTP). A person can type an
+> address at {base}/.
+> Also holds US and Canadian boundaries as GeoJSON (cities, ZIP codes, counties, districts, precincts, ridings).
+> Map: {base}/demo
 
 ## Connect
 
@@ -323,16 +340,16 @@ publish.
 
 def _ld(per_minute: int, per_day: int) -> str:
     base, mcp = base_url(), f"{base_url()}/mcp"
-    desc = ("Free MCP server of US and Canadian boundaries for AI agents: cities and towns, ZIP codes, counties, "
-            "congressional and state legislative districts and voting precincts, plus Canadian ridings and polling "
-            "divisions. Point lookups, population-weighted crosswalks and GeoJSON boundaries.")
+    desc = (f"{JOB} {FREE} Add it to Claude, ChatGPT or Cursor with the server address {mcp}. Also US and Canadian "
+            "boundaries as GeoJSON and population-weighted ZIP, city, county and district crosswalks.")
     graph = [
         {"@type": "WebSite", "@id": f"{base}/#website", "url": f"{base}/", "name": "Boundary Atlas", "description": desc},
         {"@type": "SoftwareApplication", "@id": f"{base}/#app", "name": "Boundary Atlas MCP server",
          "applicationCategory": "DeveloperApplication", "operatingSystem": "Any (remote MCP over HTTPS)",
          "url": f"{base}/", "description": desc, "isAccessibleForFree": True,
          "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-         "featureList": ["Point-in-polygon lookup (locate_point)", "GeoJSON boundaries (get_boundaries)",
+         "featureList": ["Districts and named officials for a US address (lookup_address, find_officials)",
+                         "Point-in-polygon lookup (locate_point)", "GeoJSON boundaries (get_boundaries)",
                          "Population-weighted ZIP, city, county, district and precinct crosswalks (related_geographies)",
                          "Name search", "Source, licence and freshness on every record"],
          "softwareHelp": f"{base}/llms-full.txt", "installUrl": mcp},
@@ -364,7 +381,7 @@ def verification_meta() -> str:
 
 
 def _connect_html(mcp: str, per_minute: int, per_day: int) -> str:
-    """The "Add it to your agent" block: the endpoint with a Copy button, then one entry per client. With
+    """The "Add it to Claude, ChatGPT or Cursor" block: the server address with a Copy button, then one entry per client. With
     JavaScript the entries become tabs; without it they are all shown one after another."""
     e = html.escape
     lines = {label.split(" (")[0]: line for label, line in connect_lines(mcp)}
@@ -378,9 +395,9 @@ def _connect_html(mcp: str, per_minute: int, per_day: int) -> str:
 
     entries = [
         ("Claude app", steps(["Open Settings, then Connectors.", "Choose Add custom connector.",
-                              "Paste the endpoint above as the URL and save."])),
+                              "Paste the server address above as the URL and save."])),
         ("ChatGPT", steps(["On the web, open Plugins.", "Select the plus button, then Add custom MCP server.",
-                           "Give it a name and paste the endpoint above as the Server URL.",
+                           "Give it a name and paste the server address above as the Server URL.",
                            "Choose No authentication, tick the box to continue, and select Create as a plugin."])
          + "<p class=\"text-secondary small mb-0\">OpenAI offers custom MCP servers on ChatGPT Business, Enterprise and Edu.</p>"),
         ("Claude Code", copy_box(lines["Claude Code"])),
@@ -389,9 +406,9 @@ def _connect_html(mcp: str, per_minute: int, per_day: int) -> str:
     ]
     panels = "".join(f'<div class=client-panel data-client="{e(n)}"><h3 class="h6 mt-3">{e(n)}</h3>{b}</div>' for n, b in entries)
     return f"""<section id=connect class="mt-4 mb-5">
-  <h2 class=mt-0>Add it to your agent</h2>
-  <p class=mb-1>MCP endpoint (streamable HTTP, no authentication):</p>
-  <div class=input-group><input class=form-control readonly aria-label="MCP endpoint" value="{e(mcp)}"><button type=button class="btn btn-outline-secondary" data-copy>Copy</button></div>
+  <h2 class=mt-0>Add it to Claude, ChatGPT or Cursor</h2>
+  <p class=mb-1>Server address (MCP over streamable HTTP, no sign-in):</p>
+  <div class=input-group><input class=form-control readonly aria-label="Server address" value="{e(mcp)}"><button type=button class="btn btn-outline-secondary" data-copy>Copy</button></div>
   <div id=clients class=mt-3>{panels}</div>
   <p class="note mt-3">Limits per IP address: {per_minute} requests a minute, {per_day:,} a day. Agents can read
   <a href="/llms.txt">/llms.txt</a> or the full guide at <a href="/llms-full.txt">/llms-full.txt</a>.</p>
@@ -445,9 +462,9 @@ def home_html() -> str:
     donate = os.environ.get("DONATE_URL", "")
     support = (f'<a class="btn btn-outline-secondary" href="{e(donate)}" target=_blank rel=noopener '
                f'onclick="navigator.sendBeacon&amp;&amp;navigator.sendBeacon(\'{SUPPORT_CLICK_PATH}\')">Support it</a>' if donate else "")
-    title = "Boundary Atlas: MCP server for US cities, ZIP codes, counties, districts and precincts"
-    desc = ("Give your AI agent US and Canadian boundaries: cities, ZIP codes, counties, congressional and state "
-            "legislative districts (2026 maps) and precincts. Point lookups, ZIP crosswalks and GeoJSON. No key needed.")
+    title = "Boundary Atlas: every district and elected official for any US address"
+    desc = (f"Type a US address and get every district it sits in, with the officials named. Free, no sign-in. "
+            f"Add it to Claude, ChatGPT or Cursor: {mcp}")
     uses = "".join(f'<a class="list-group-item list-group-item-action" href="/guides/{g}"><div class=fw-semibold>{e(t)}</div>'
                    f'<div class=note>{e(d)}</div></a>' for t, d, g in USES)
     return f"""<!doctype html>
@@ -478,17 +495,13 @@ def home_html() -> str:
 {pages.navbar([("Look up an address", "/lookup", True), ("Guides", "/guides", False), ("Map", "/demo?zip=60611", False), ("States", "/states", False), ("Connect", "#connect", False), ("FAQ", "#faq", False), ("llms.txt", "/llms.txt", False)])}
 <main>
 <div class="container py-5">
-  <h1>Boundaries for AI agents.</h1>
-  <p class=lead>Boundary Atlas is an MCP server with every US city, ZIP code, county, congressional and state legislative
-  district (the 2026 maps) and voting precinct, plus Canadian ridings and polling divisions. Your agent can find what
-  contains any address, cross between them with population shares, and draw GeoJSON maps, with the source on every
-  record. No key, no sign-up.</p>
-  {connect}
-  <h2>Look up any address</h2>
-  <p>See it on the map with its city, county, ZIP code, districts and voting precinct, and who represents
-  it: Congress, the state legislature and, in the largest cities and counties, the city council and county board.
-  Your address isn't stored.</p>
+  <h1>Type an address. Get every district it is in and who represents it.</h1>
+  <p class=lead>{e(JOB)} {e(FREE)} Add it to Claude, ChatGPT or Cursor with the server address
+  <code class=text-nowrap>{e(mcp)}</code>.</p>
   {lookup_widget}
+  <p class="note mt-2">Officials named: Congress, the state legislature and, where on file, the mayor, city council and
+  county board. Your address isn't stored.</p>
+  {connect}
   <p class="d-flex flex-wrap gap-2 mt-4"><a class="btn btn-primary" href="/demo?zip=60611">Try the map</a>{support}</p>
   <a href="/demo?zip=07102"><img class="img-fluid border rounded mt-3" src="/og.jpg" width=1200 height=630 loading=lazy alt="The Boundary Atlas map for ZIP 07102 in Newark: the ZIP outline, its 14 voting precincts each in its own colour, and the Layers box listing city limits, districts and counties"></a>
 </div>
@@ -502,7 +515,8 @@ def home_html() -> str:
 
 <section class="border-top py-5"><div class=container>
   <h2 class=mt-0>What's in it</h2>
-  <p class=text-body-secondary>Census cities, towns, ZIP codes and counties; congressional and state legislative districts as in force
+  <p class=text-body-secondary>Behind the lookup is an MCP server of US and Canadian boundaries your assistant can
+  query, cross with population shares and draw as GeoJSON, with the source on every record. Census cities, towns, ZIP codes and counties; congressional and state legislative districts as in force
   for the November 3, 2026 election, including the mid-decade redraws; and current official precincts for about 92% of
   the US population, from 34 statewide files and 437 county, town and municipio sources, with 2020 Census voting
   districts elsewhere.</p>
@@ -516,7 +530,7 @@ def home_html() -> str:
 
 <section class="border-top py-5"><div class=container>
   <h2 class=mt-0>Tools</h2>
-  <p class=text-body-secondary>Twelve read-only tools, and one that sends feedback. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
+  <p class=text-body-secondary>{len(tool_names()) - 1} read-only tools, and one that sends feedback. IDs look like <code>us:county:34013</code>, <code>us:zcta:07102</code> and
   <code>ca:federal_electoral_district:35001</code>.</p>
   <div class=table-responsive><table class=table>{tools}</table></div>
 </div></section>

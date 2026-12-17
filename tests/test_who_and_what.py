@@ -22,8 +22,9 @@ from election_atlas import analytics, demo, ga, server
 VISITOR = "198.51.100.20"            # an ordinary address
 CLOUDFLARE = "173.245.48.5"          # one of Cloudflare's
 SECRET = "edge-secret-0123456789abcdef"
+# From a search, so each visit counts at once (a visit with no referrer counts only after the page's script pings).
 BROWSER = {"user-agent": "Mozilla/5.0", "accept-language": "en-US,en;q=0.9", "sec-fetch-mode": "navigate",
-           "sec-fetch-dest": "document"}
+           "sec-fetch-dest": "document", "referer": "https://www.google.com/"}
 MCP = {"accept": "application/json, text/event-stream"}
 # What Cloudflare adds with "Add visitor location headers" on, plus the network number from the Transform Rule.
 NEWARK = {"cf-ipcountry": "US", "cf-region-code": "NJ", "cf-region": "New Jersey", "cf-ipcity": "Newark",
@@ -556,9 +557,10 @@ def test_stats_json_keeps_every_existing_key_and_adds_the_new_ones(edge, monkeyp
     assert edge.post("/mcp", json=call("locate_point", lat=40.735, lon=-74.19), headers=h).status_code == 429
     s = edge.get("/stats.json", headers=auth).json()
     assert EXISTING <= set(s), EXISTING - set(s)
-    assert set(s) - EXISTING == {"who_and_what"}                              # one new key; the new kinds don't leak out raw
+    assert set(s) - EXISTING == {"who_and_what", "returning_callers"}         # two new keys; the new kinds don't leak out raw
     day = s["daily"][-1]
-    assert EXISTING_DAILY <= set(day) and set(day) - EXISTING_DAILY == {"who_and_what"}
+    assert EXISTING_DAILY <= set(day) and set(day) - EXISTING_DAILY == {"who_and_what", "tool_caller_people"}
+    assert day["tool_caller_people"] == {"claude-code": 1} and s["returning_callers"]["came_back"] == []
     assert (day["views"], day["tool_calls"], day["lookups"], day["tool_callers"]) == (3, 2, 1, {"claude-code": 2})
     assert s["tools"] == {"locate_point": 2} and s["pages"] == {"home": 1, "zip": 1, "guides": 1} and s["rate_limited"] == {"mcp": 1}
     assert set(s["who_and_what"]) == {"last_30_days", "last_7_days", "network_names", "notes"}

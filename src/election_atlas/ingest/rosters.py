@@ -102,8 +102,29 @@ CREATE TABLE IF NOT EXISTS roster_local (
     source       TEXT,
     source_url   TEXT
 );
+CREATE TABLE IF NOT EXISTS roster_officials (
+    id           TEXT PRIMARY KEY,    -- 'us:official:statewide:tx:governor:2027', 'us:official:elect:tx:lower:21'
+    geo_id       TEXT NOT NULL,       -- us:state:... (statewide officers), a state legislative district, or a local
+                                      -- geography (corrections: replace everyone on file for the office there)
+    office       TEXT NOT NULL,       -- 'Governor', 'Attorney General', 'State Representative', ...
+    name         TEXT,                -- NULL when undecided
+    party        TEXT,
+    status       TEXT NOT NULL,       -- 'serving' (in office now) | 'elected' (takes office term_start) | 'undecided'
+    term_start   TEXT,                -- ISO; for 'elected' the day they take office
+    term_end     TEXT,                -- ISO; the day the term ends (a serving officer is dropped from then)
+    incumbent    INTEGER,             -- state legislators: 1 when the winner already holds the seat
+    phone        TEXT,
+    website      TEXT,
+    contact_form TEXT,
+    note         TEXT,
+    source_id    TEXT NOT NULL,
+    source_url   TEXT,
+    as_of        TEXT NOT NULL        -- the date the list was checked
+);
+CREATE INDEX IF NOT EXISTS ix_roster_officials_geo ON roster_officials(geo_id);
 """
-TABLES = ("roster_districts", "members_elect", "roster_terms", "roster_local")
+TABLES = ("roster_districts", "members_elect", "roster_terms", "roster_local", "roster_officials")
+OPTIONAL = {"roster_officials"}   # a patch made before it existed is still applied (the table is left empty)
 
 SOURCES = {
     "us-census-bef-plan-changes": dict(
@@ -146,6 +167,38 @@ SOURCES = {
         attribution="Local election lists: Wikipedia (CC BY-SA 4.0) and state statutes",
         vintage="General election of 2026-11-03", refresh_interval_days=30,
         notes="Marks council and county board members who may have changed at the 2026-11-03 election."),
+    "roster-statewide-officers-2026": dict(
+        name="Governors, lieutenant governors, attorneys general and secretaries of state, with 2026 winners",
+        publisher="State election offices and the officers' own websites; Wikipedia (compiled for Boundary Atlas)",
+        url="https://en.wikipedia.org/wiki/2026_United_States_gubernatorial_elections",
+        license="Public record (state sites); CC BY-SA 4.0 (Wikipedia result tables)",
+        license_url="https://creativecommons.org/licenses/by-sa/4.0/",
+        attribution="Statewide officers: state election offices and Wikipedia (CC BY-SA 4.0)",
+        vintage="Serving December 2026; winners of the 2026-11-03 general election", refresh_interval_days=30,
+        notes="One row per officer serving now and per 2026 winner, with the day each term starts and ends; "
+              "winners checked against the state's certified results where the state had posted them. "
+              "Contacts are the office's own website, contact page and main line."),
+    "roster-state-legislators-elect-2026": dict(
+        name="State legislators elected on 2026-11-03, by district",
+        publisher="State election offices; Wikipedia (compiled for Boundary Atlas)",
+        url="https://en.wikipedia.org/wiki/2026_United_States_state_legislative_elections",
+        license="Public record (state sites); CC BY-SA 4.0 (Wikipedia result tables)",
+        license_url="https://creativecommons.org/licenses/by-sa/4.0/",
+        attribution="State legislative results: state election offices and Wikipedia (CC BY-SA 4.0)",
+        vintage="General election of 2026-11-03", refresh_interval_days=14,
+        notes="Winners by district, each chamber's count checked against the seats up and a sample checked against "
+              "the state's own results. Shown as members-elect until the chamber's new term begins; replaced by Open "
+              "States once it lists the new members."),
+    "roster-local-officials-2026": dict(
+        name="Mayors, council and county board members re-read after the 2026 change-overs",
+        publisher="City and county websites; Wikipedia (compiled for Boundary Atlas)",
+        url="https://en.wikipedia.org/wiki/2026_United_States_local_elections",
+        license="Public record (city and county sites); CC BY-SA 4.0 (Wikipedia)",
+        license_url="https://creativecommons.org/licenses/by-sa/4.0/",
+        attribution="Local officials: city and county websites and Wikipedia (CC BY-SA 4.0)",
+        vintage="Serving December 2026, with winners not yet seated", refresh_interval_days=30,
+        notes="Corrections where the list on file is out of date: each row replaces everyone on file for the same "
+              "office in the same place or district (an at-large body is listed in full)."),
 }
 
 
@@ -437,6 +490,180 @@ def term_rows(path: Path) -> list[tuple]:
     return out
 
 
+# ---------- 3b. statewide officers and state legislators elected 2026-11-03 (roster_officials) ----------
+
+STATEWIDE_CSV = "statewide_officers.csv"
+LEG_ELECT_CSV = "state_legislators_elect.csv"
+LOCAL_CSV = "local_officials.csv"
+STATEWIDE_OFFICES = {"Governor": "governor", "Lieutenant Governor": "lt-governor", "Attorney General": "attorney-general",
+                     "Secretary of State": "secretary-of-state"}
+FIPS = {usps: fips for fips, (usps, _) in STATES.items()}
+
+
+def _slug(text: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+
+
+def _iso(v: str | None) -> str | None:
+    v = (v or "").strip()
+    if not v:
+        return None
+    date.fromisoformat(v)   # raises on a malformed date: the list is fixed, not loaded half-right
+    return v
+
+
+def statewide_rows(path: Path) -> tuple[list[tuple], list[str]]:
+    """roster_officials rows from the statewide officers list (one row per officer serving now and per 2026 winner).
+
+    Columns: state, office, name, party, status (serving | elect | undecided | none), reelected (yes | no), term_start,
+    term_end, new_term_start, new_term_end, website, contact_url, phone, source_url, result_source_url,
+    inauguration_rule, checked, notes. A re-elected officer is one 'serving' row whose term runs to new_term_end."""
+    rows, problems, seen = [], [], set()
+    for n, r in enumerate(csv.DictReader(path.open(encoding="utf-8")), 2):
+        st, office, status = r["state"].strip().upper(), r["office"].strip(), r["status"].strip().lower()
+        if status == "none":
+            continue
+        if st not in FIPS or office not in STATEWIDE_OFFICES or status not in ("serving", "elect", "undecided"):
+            problems.append(f"line {n}: {st} {office} {status}: not a state, office or status this list takes")
+            continue
+        name = r["name"].strip() or None
+        if status != "undecided" and not name:
+            problems.append(f"line {n}: {st} {office}: no name")
+            continue
+        start, end = _iso(r["term_start"]), _iso(r["term_end"])
+        reelected = r.get("reelected", "").strip().lower() == "yes"
+        if status == "serving" and reelected:
+            end = _iso(r.get("new_term_end")) or end
+        if status == "elect" and not start:
+            problems.append(f"line {n}: {st} {office} {name}: winner with no start date")
+        rid = f"us:official:statewide:{st.lower()}:{STATEWIDE_OFFICES[office]}:{_slug(name or 'undecided')}"
+        if rid in seen:
+            problems.append(f"line {n}: {rid} twice")
+            continue
+        seen.add(rid)
+        status = {"elect": "elected"}.get(status, status)
+        note = "Re-elected November 3, 2026." if reelected else None
+        rows.append((rid, f"us:state:{FIPS[st]}", office, name, (r["party"] or "").strip() or None, status, start, end,
+                     None, (r["phone"] or "").strip() or None, (r["website"] or "").strip() or None,
+                     (r["contact_url"] or "").strip() or None, note, "roster-statewide-officers-2026",
+                     (r["result_source_url"] or r["source_url"] or "").strip() or None, _iso(r["checked"]) or now()[:10]))
+    return rows, problems
+
+
+def legislator_elect_rows(path: Path, geos: list[tuple[str, str, str, str]],
+                          terms: dict[tuple[str, str], str | None]) -> tuple[list[tuple], list[str]]:
+    """roster_officials rows from the list of state legislators elected 2026-11-03.
+
+    Columns: state, chamber (upper | lower | legislature), district (as the state numbers or names it), winner, party,
+    status (elected | undecided | vacant), incumbent_name, winner_is_incumbent (yes | no), takes_office, source,
+    source_url, source_revid_or_date, crosschecked, notes, and optionally geo_id (the atlas district, which wins over
+    the district name). `geos` are the atlas's (id, level, region, name) legislative
+    districts; `terms` the takes_office date per (state, chamber) from roster_terms, used when a row has none."""
+    from .officials import LOWER_TITLE, _norm
+    by_name = {(region, level, _norm(name)): gid for gid, level, region, name in geos}
+    known = {g[0] for g in geos}
+    rows, problems, count = [], [], defaultdict(int)
+    for n, r in enumerate(csv.DictReader(path.open(encoding="utf-8")), 2):
+        st, chamber, district = r["state"].strip().upper(), r["chamber"].strip().lower(), r["district"].strip()
+        status = r["status"].strip().lower()
+        if status == "vacant" or st not in FIPS:
+            continue
+        level = "state_house_district" if chamber == "lower" else "state_senate_district"
+        d = re.sub(r"^0+(?=\d)", "", district.upper())
+        gid = (r.get("geo_id") or "").strip()
+        gid = gid if gid in known else by_name.get((st, level, _norm(d)))
+        if not gid and re.fullmatch(r"\d{1,3}[A-Z]?", d):
+            cand = f"us:{level}:{FIPS[st]}{d.zfill(3)}"
+            gid = cand if cand in known else None
+        if not gid:
+            problems.append(f"line {n}: {st} {chamber} {district!r}: no such district in the atlas")
+            continue
+        name = r["winner"].strip() or None
+        if status not in ("elected", "undecided") or (status == "elected" and not name):
+            problems.append(f"line {n}: {st} {chamber} {district}: status {status!r} with winner {name!r}")
+            continue
+        count[gid] += 1
+        takes = _iso(r.get("takes_office")) or terms.get((st, chamber)) or terms.get((st, "legislature"))
+        office = "State Senator" if level == "state_senate_district" else LOWER_TITLE.get(st, "State Representative")
+        as_of = re.search(r"\d{4}-\d{2}-\d{2}", r.get("source_revid_or_date") or "")
+        rows.append((f"us:official:elect:{st.lower()}:{chamber}:{_slug(district)}:{count[gid]}", gid, office,
+                     name if status == "elected" else None, (r["party"] or "").strip() or None, status, takes, None,
+                     1 if (r.get("winner_is_incumbent") or "").strip().lower() == "yes" else 0, None, None, None, None,
+                     "roster-state-legislators-elect-2026", (r["source_url"] or "").strip() or None,
+                     as_of.group(0) if as_of else now()[:10]))
+    return rows, problems
+
+
+def local_official_rows(path: Path, known: set[str]) -> tuple[list[tuple], list[str]]:
+    """roster_officials rows from the local corrections list.
+
+    Columns: geo_id (the atlas place, county, council or county board district), office, name, party, status
+    (serving | elect), term_start, term_end, website, contact_url, phone, source_url, checked, notes. A row replaces
+    everyone on file for the same office in that geography, so list every member of an at-large body."""
+    rows, problems, seen = [], [], set()
+    for n, r in enumerate(csv.DictReader(path.open(encoding="utf-8")), 2):
+        gid, office, status = r["geo_id"].strip(), r["office"].strip(), r["status"].strip().lower()
+        name = r["name"].strip()
+        if gid not in known:
+            problems.append(f"line {n}: {gid}: not a geography in the atlas")
+            continue
+        if gid.startswith(("us:state:", "us:state_senate_district:", "us:state_house_district:")):
+            problems.append(f"line {n}: {gid}: state offices go in the statewide or legislators list")
+            continue
+        if not office or not name or status not in ("serving", "elect"):
+            problems.append(f"line {n}: {gid}: needs an office, a name and status serving or elect")
+            continue
+        start, end = _iso(r.get("term_start")), _iso(r.get("term_end"))
+        if status == "elect" and not start:
+            problems.append(f"line {n}: {gid} {name}: winner with no start date")
+        rid = f"us:official:local:{_slug(gid)}:{_slug(office)}:{_slug(name)}"
+        if rid in seen:
+            problems.append(f"line {n}: {rid} twice")
+            continue
+        seen.add(rid)
+        rows.append((rid, gid, office, name, (r.get("party") or "").strip() or None,
+                     {"elect": "elected"}.get(status, status), start, end, None, (r.get("phone") or "").strip() or None,
+                     (r.get("website") or "").strip() or None, (r.get("contact_url") or "").strip() or None,
+                     (r.get("notes_public") or "").strip() or None, "roster-local-officials-2026",
+                     (r.get("source_url") or "").strip() or None, _iso(r.get("checked")) or now()[:10]))
+    return rows, problems
+
+
+def load_officials(conn: sqlite3.Connection, geo_conn: sqlite3.Connection | None = None,
+                   inputs: Path | None = None) -> tuple[int, list[str]]:
+    """(Re)load roster_officials in `conn` from the two lists in roster_inputs/ (a list not there is skipped), with
+    their sources. `geo_conn`: the atlas whose districts the legislators are keyed to (default `conn`)."""
+    inputs = inputs or INPUTS
+    geo_conn = geo_conn or conn
+    conn.execute("DROP TABLE IF EXISTS roster_officials")
+    _ensure(conn)
+    rows, problems = [], []
+    if (inputs / STATEWIDE_CSV).is_file():
+        r, p = statewide_rows(inputs / STATEWIDE_CSV)
+        rows += r
+        problems += p
+        _source(conn, "roster-statewide-officers-2026", len(r), fetched=max((x[15] for x in r), default=None))
+    if (inputs / LEG_ELECT_CSV).is_file():
+        geos = geo_conn.execute("SELECT id, level, region, name FROM geographies WHERE level IN "
+                                "('state_senate_district', 'state_house_district')").fetchall()
+        terms = {(r[0], r[1]): r[2] for r in conn.execute("SELECT region, chamber, takes_office FROM roster_terms")}
+        r, p = legislator_elect_rows(inputs / LEG_ELECT_CSV, [tuple(g) for g in geos], terms)
+        rows += r
+        problems += p
+        _source(conn, "roster-state-legislators-elect-2026", len(r), fetched=max((x[15] for x in r), default=None))
+    if (inputs / LOCAL_CSV).is_file():
+        known = {g for (g,) in geo_conn.execute("SELECT id FROM geographies")}
+        r, p = local_official_rows(inputs / LOCAL_CSV, known)
+        rows += r
+        problems += p
+        _source(conn, "roster-local-officials-2026", len(r), fetched=max((x[15] for x in r), default=None))
+    conn.executemany(f"INSERT INTO roster_officials VALUES ({','.join('?' * 16)})", rows)
+    conn.commit()
+    return len(rows), problems
+
+
 # ---------- 4. local councils and county boards ----------
 
 COUNCIL_WORDS = re.compile(r"council|commission|board|supervisor|alder|selectmen|assembly|legislat|freeholder", re.I)
@@ -493,11 +720,13 @@ def _source(conn: sqlite3.Connection, sid: str, rows: int, sha: str | None = Non
     s = {**SOURCES[sid]}
     if vintage:
         s["vintage"] = vintage
+    if conn.execute("SELECT COUNT(*) FROM pragma_index_list('sources')").fetchone()[0] == 0:
+        conn.execute("DELETE FROM sources WHERE id = ?", (sid,))   # a patch file's copy of the table has no key
     conn.execute(
         """INSERT INTO sources (id, name, publisher, url, license, license_url, attribution, vintage,
                                 refresh_interval_days, fetched_at, checked_at, content_sha256, row_count, notes)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET name=excluded.name, publisher=excluded.publisher, url=excluded.url,
+           ON CONFLICT DO UPDATE SET name=excluded.name, publisher=excluded.publisher, url=excluded.url,
              license=excluded.license, license_url=excluded.license_url, attribution=excluded.attribution,
              vintage=excluded.vintage, refresh_interval_days=excluded.refresh_interval_days,
              fetched_at=excluded.fetched_at, checked_at=excluded.checked_at, content_sha256=excluded.content_sha256,
@@ -564,6 +793,9 @@ def build(conn: sqlite3.Connection, bef_cache: Path, cache: Path = ROSTER_CACHE,
     _source(conn, "roster-local-elections-2026", len(local))
     counts["roster_local"] = len(local)
     conn.commit()
+    counts["roster_officials"], problems = load_officials(conn)
+    for p in problems:
+        print("  roster officials:", p)
     return counts
 
 
@@ -594,7 +826,7 @@ def apply(db_path: Path | str, patch_path: Path | str) -> dict[str, int]:
     counts = {}
     try:
         have = {r[0] for r in conn.execute("SELECT name FROM patch.sqlite_master WHERE type = 'table'")}
-        missing = set(TABLES) - have
+        missing = set(TABLES) - have - OPTIONAL
         if missing:
             raise RuntimeError(f"not a roster patch (no {', '.join(sorted(missing))})")
         conn.execute("BEGIN IMMEDIATE")
@@ -604,6 +836,8 @@ def apply(db_path: Path | str, patch_path: Path | str) -> dict[str, int]:
             if stmt.strip():
                 conn.execute(stmt)
         for t in TABLES:
+            if t not in have:
+                continue
             cols = ", ".join(r[1] for r in conn.execute(f"PRAGMA patch.table_info({t})")
                              if r[1] in {c[1] for c in conn.execute(f"PRAGMA main.table_info({t})")})
             conn.execute(f"INSERT INTO main.{t} ({cols}) SELECT {cols} FROM patch.{t}")
@@ -665,6 +899,18 @@ if __name__ == "__main__":
         print(recheck_csv(connect(), Path(args[1])), "rows")
     elif len(args) == 2 and args[0] == "apply":
         print(apply(DB_PATH, args[1]))
+    elif args[:1] == ["officials"] and len(args) in (2, 4):
+        # Reload roster_officials into a roster patch (or an atlas) from roster_inputs/, keying legislators to the
+        # districts of --atlas (default: the file itself), e.g. officials data/atlas.rosters.db --atlas data/atlas.db
+        target = sqlite3.connect(args[1])
+        geo = sqlite3.connect(f"file:{args[3]}?mode=ro", uri=True) if len(args) == 4 and args[2] == "--atlas" else None
+        n, problems = load_officials(target, geo)
+        target.execute("INSERT OR REPLACE INTO meta VALUES ('made_at', ?)", (now(),)) if target.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone() else None
+        target.commit()
+        for p in problems:
+            print("  problem:", p)
+        print(f"{n} roster officials loaded into {args[1]}")
     else:
         sys.exit("usage: python -m election_atlas.ingest.rosters build [--bef-cache DIR] [--skip-districts] | "
-                 "export <out.db> | recheck <out.csv> | apply <patch.db>")
+                 "export <out.db> | recheck <out.csv> | apply <patch.db> | officials <patch.db> [--atlas <atlas.db>]")

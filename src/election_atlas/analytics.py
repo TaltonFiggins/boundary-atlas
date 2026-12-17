@@ -18,7 +18,7 @@ api       lookup / demo / download / enquiry / v1_address / v1_point (the JSON A
 limited   what was rate-limited       -
 support   click                       -          (visitors who clicked a Support link, which opens the Stripe
                                                   donation page; one per visitor per day)
-uniques   site | mcp                  -          (approximate unique visitors / agents)
+uniques   site | mcp | tool:<program> -          (approximate unique visitors / agents / callers of tools, per day)
 where_country / where_state / where_city / where_net
           'US' / 'TX' / 'Austin, TX' / 'AS7922'   the use: lookup | view | api | mcp:<client>
 ask_level       tool or endpoint      level asked for, or '(none given)'
@@ -85,7 +85,13 @@ SEARCH_REFS = {"google.": "Google", "bing.com": "Bing", "duckduckgo.com": "DuckD
 SOCIAL_REFS = {"t.co": "X", "x.com": "X", "twitter.com": "X", "linkedin.com": "LinkedIn", "lnkd.in": "LinkedIn",
                "reddit.com": "Reddit", "news.ycombinator.com": "Hacker News", "facebook.com": "Facebook",
                "github.com": "GitHub", "bsky.app": "Bluesky", "threads.net": "Threads"}
-SKIP = ("/healthz", "/og.jpg", "/favicon", "/indexnow.txt", "/stats", "/assets/")
+SKIP = ("/healthz", "/og.jpg", "/favicon", "/indexnow.txt", "/stats", "/assets/", "/api/seen")
+SEEN_PATH = "/api/seen"   # the page's own script pings this once it has loaded (feedback.py): proof of a browser
+# Pages built per place. A visit that lands on one with no referrer counts as a person only once the page's script
+# has pinged SEEN_PATH: scrapers that read pages without running them are most of those, and are counted apart.
+DEEP_PAGES = frozenset({"zip", "city", "county", "state", "district", "council-district", "county-district", "guide",
+                        "states", "compare"})
+NO_BEACON = "direct-no-script"
 
 
 def page_group(path: str) -> str | None:
@@ -170,6 +176,69 @@ def mcp_client(ua: str, client_info: str | None = None) -> str:
     return (first or "unknown")[:40]
 
 
+# Programs that call tools, sorted by a word in the name the program gives itself (its user agent): apps a person
+# works in, testers (directory checkers, probes, our own checks) and the rest, which give a library's name or none.
+AGENT_APPS = frozenset({"codex", "cursor", "claude", "chatgpt", "openai", "gemini", "copilot", "vscode", "windsurf",
+                        "cline", "roo", "zed", "goose", "librechat", "kiro", "opencode", "lmstudio", "raycast", "warp"})
+AGENT_APP_PHRASES = ("visual studio code", "lm studio")
+TESTERS = frozenset({"probe", "prober", "check", "checker", "livecheck", "measurement", "bot", "index", "scan",
+                     "scanner", "verify", "collector", "test", "monitor", "crawler", "directory", "catalog",
+                     "observer", "watch", "trust", "audit", "census", "conformance", "validator"})
+TESTER_ENDS = re.compile(r"(bot|probe|prober|crawler|spider|checker|scanner|monitor)$")
+RETURN_DAYS = 3        # a program has come back once it has called a tool on this many different days
+RETURN_WINDOW = 90     # days looked back
+RETURN_NOTES = {
+    "what": "Programs that called one of the server's tools, by how many different days they did. came_back names "
+            "the apps a person works in that reached the number of days in return_days.",
+    "kind": "app: the name holds the name of a coding or chat app. tester: a directory checker, a probe or one of "
+            "our own checks. plain: a library's name or no name, so it can be a developer's own code or a checker.",
+    "limit": "A program is a name, not a person: two people using the same app on different days look like one "
+             "caller coming back, because callers are never linked from one day to the next. most_callers_in_a_day "
+             "is the largest count of distinct callers of that program on one day (counted from 2026-12-17).",
+    "probes": "Calls to tool names the server does not have are left out: they are probes, not use.",
+}
+
+
+def caller_kind(name: str) -> str:
+    """'app', 'tester' or 'plain' for the name a program gives itself."""
+    low = str(name).lower()
+    words = set(re.split(r"[^a-z0-9]+", low)) - {""}
+    if words & TESTERS or any(TESTER_ENDS.search(w) for w in words):
+        return "tester"
+    if words & AGENT_APPS or any(p in low for p in AGENT_APP_PHRASES):
+        return "app"
+    return "plain"
+
+
+def returning(rows, since: str, window: int = RETURN_WINDOW) -> dict:
+    """Who came back: from (day, kind, key, sub, n) rows of kinds 'tool' and 'uniques', each program that called a
+    real tool, with the days it did."""
+    real = set(tool_params())
+    progs: dict[str, dict] = {}
+    people: dict[str, dict] = collections.defaultdict(dict)
+    for day, kind, key, sub, n in rows:
+        if kind == "tool":
+            if key.startswith("__") or (real and key not in real):
+                continue
+            p = progs.setdefault(sub or "unknown", {"days": collections.Counter(), "tools": collections.Counter()})
+            p["days"][day] += n
+            p["tools"][key] += n
+        elif kind == "uniques" and key.startswith("tool:"):
+            people[key[5:]][day] = max(people[key[5:]].get(day, 0), n)
+    out = []
+    for name, p in progs.items():
+        days = sorted(p["days"])
+        out.append({"name": name, "kind": caller_kind(name), "days": len(days), "first": days[0], "last": days[-1],
+                    "recent_days": days[-7:], "calls": sum(p["days"].values()),
+                    "most_callers_in_a_day": max(people.get(name, {}).values(), default=None),
+                    "tools": dict(p["tools"].most_common(5))})
+    order = {"app": 0, "plain": 1, "tester": 2}
+    out.sort(key=lambda r: (order[r["kind"]], -r["days"], -r["calls"], r["name"]))
+    return {"window_days": window, "since": since, "return_days": RETURN_DAYS,
+            "came_back": [r["name"] for r in out if r["kind"] == "app" and r["days"] >= RETURN_DAYS],
+            "programs": out[:80], "notes": RETURN_NOTES}
+
+
 class Collector:
     def __init__(self):
         self.lock = threading.Lock()
@@ -178,6 +247,7 @@ class Collector:
         self.salt = (None, b"")
         self.landed: set = set()
         self.once: set = set()
+        self.pending: collections.OrderedDict = collections.OrderedDict()   # visitor id -> (when, [(group, who, reason)])
         self.thread: threading.Thread | None = None
 
     @staticmethod
@@ -226,6 +296,27 @@ class Collector:
                 self.landed.add(h)
                 return True
             return h in self.landed
+
+    PENDING_MAX = 20000     # visitors waiting for their page's script to ping; the oldest are dropped first
+    PENDING_TTL = 900       # seconds a landing waits for the ping
+
+    def hold(self, ip: str, ua: str, group: str, who: dict, reason: str) -> None:
+        """A direct landing on a deep page, counted as a suspect until the page's script pings (see release)."""
+        d, now = self.day(), time.time()
+        with self.lock:
+            h = self._hash(d, ip, ua)
+            _, items = self.pending.pop(h, (now, []))
+            self.pending[h] = (now, (items + [(group, who, reason)])[-5:])
+            while self.pending and (len(self.pending) > self.PENDING_MAX
+                                    or next(iter(self.pending.values()))[0] < now - self.PENDING_TTL):
+                self.pending.popitem(last=False)
+
+    def release(self, ip: str, ua: str) -> list:
+        """The landings this visitor was holding, if the ping came in time; they now count as people."""
+        d, now = self.day(), time.time()
+        with self.lock:
+            when, items = self.pending.pop(self._hash(d, ip, ua), (0.0, []))
+            return items if when >= now - self.PENDING_TTL else []
 
     def _start(self) -> None:
         if self.thread is None:
@@ -669,16 +760,23 @@ class Analytics:
                 elif method == "tools/call":
                     tool = str(params.get("name") or "?")
                     COLLECTOR.add("tool", tool, mcp_client(ua))
+                    if tool in tool_params() or not tool_params():   # a made-up tool name is a probe, not use
+                        COLLECTOR.unique(f"tool:{mcp_client(ua)}", ip, ua)   # distinct callers of this program today
                     ga.SENDER.event(anon, "mcp_tool_call", tool_name=tool, mcp_client=mcp_client(ua))
                     calls.append(params)
             for params in calls:   # the answer's state is known only when the request held one call
                 count_tool_call(caller(scope, h), mcp_client(ua), params, regions if len(calls) == 1 else ())
             return
+        if path == SEEN_PATH:
+            if scope["method"] == "POST":
+                self.seen(ip, ua)
+            return
         group = page_group(path)
         if group is None or scope["method"] not in ("GET", "HEAD", "POST"):
             return
         if status == 429:
-            COLLECTOR.add("limited", group)
+            refused = scope.get("election_atlas.refused")   # set by crawlers.PageGuard
+            COLLECTOR.add("refused" if refused else "limited", refused or group, group if refused else "")
             return
         count_lookup_or_api(scope, h, status, body, regions)
         if group == "support_click":   # the page pings this when a visitor clicks a Support link (which leaves for Stripe)
@@ -702,6 +800,13 @@ class Analytics:
         reason = suspect_reason(h, scope["method"])
         if reason is None and ref == "internal" and not COLLECTOR.landed_today(ip, ua):
             reason = "internal-no-landing"   # clicked one of our links, yet never arrived from anywhere
+        if ref == "direct" and group in DEEP_PAGES and reason in (None, "no-language", "no-fetch-metadata"):
+            # Looks like a browser, or an old one that sends no fetch metadata. A person, or a scraper that reads
+            # pages without running them? The page's script says which: until it pings this is counted as a suspect.
+            reason = reason or NO_BEACON
+            COLLECTOR.add("suspect", group, reason)
+            COLLECTOR.hold(ip, ua, group, caller(scope, h), reason)
+            return
         if reason:
             COLLECTOR.add("suspect", group, reason)
             return
@@ -711,6 +816,19 @@ class Analytics:
         count_where("view", caller(scope, h))
         if host:
             COLLECTOR.add("ref", host)
+        COLLECTOR.unique("site", ip, ua)
+
+    @staticmethod
+    def seen(ip: str, ua: str) -> None:
+        """The page's script ran: the landings held for this visitor were a browser's, so they are people after all."""
+        held = COLLECTOR.release(ip, ua)
+        if not held:
+            return
+        COLLECTOR.landed_today(ip, ua, record=True)
+        for group, who, reason in held:
+            COLLECTOR.add("suspect", group, reason, -1)
+            COLLECTOR.add("view", group, "direct")
+            count_where("view", who)
         COLLECTOR.unique("site", ip, ua)
 
 
@@ -805,9 +923,13 @@ def summary(days: int = 30) -> dict:
     conn = connect()
     try:
         rows = conn.execute("SELECT day, kind, key, sub, n FROM counts WHERE day >= ? ORDER BY day", (since,)).fetchall()
+        back_since = (datetime.now(UTC) - timedelta(days=RETURN_WINDOW - 1)).strftime("%Y-%m-%d")
+        back = conn.execute("SELECT day, kind, key, sub, n FROM counts WHERE day >= ? AND (kind = 'tool' OR "
+                            "(kind = 'uniques' AND key LIKE 'tool:%')) ORDER BY day", (back_since,)).fetchall()
     finally:
         conn.close()
     by = collections.defaultdict(collections.Counter)
+    people = collections.defaultdict(dict)                   # distinct callers of tools by day and by program
     daily = collections.defaultdict(lambda: collections.Counter())
     callers = collections.defaultdict(collections.Counter)   # tool calls by day and by program
     detail = collections.defaultdict(list)                   # who-and-what rows by day
@@ -828,6 +950,10 @@ def summary(days: int = 30) -> dict:
             by["suspect_reasons"][sub] += n
             daily[day]["suspect"] += n
             by["_suspect_days"][day] += n
+        elif kind == "refused":     # answered 429 by crawlers.PageGuard: key is the class, sub the page group
+            by["refused"][f"{key} → {sub}"] += n
+            daily[day]["refused"] += n
+            daily[day][f"refused_{key.replace('-', '_')}"] += n
         elif kind == "bot":
             by["bots"][key] += n
             by["bot_pages"][f"{key} → {sub}"] += n
@@ -839,6 +965,8 @@ def summary(days: int = 30) -> dict:
             by["tool_clients"][sub] += n
             daily[day]["tool_calls"] += n
             callers[day][sub] += n
+        elif kind == "uniques" and key.startswith("tool:"):
+            people[day][key[5:]] = max(people[day].get(key[5:], 0), n)
         elif kind == "uniques":
             daily[day][f"uniques_{key}"] = max(daily[day][f"uniques_{key}"], n)
         elif kind in WHO_WHAT:      # arranged by who_and_what() below
@@ -869,9 +997,11 @@ def summary(days: int = 30) -> dict:
     per_day = {d: who_and_what(detail[d], top=10) for d in detail}
     return {"since": since, "days": days, "suspects_split_since": sep,
             "daily": [{"day": d, **daily[d], **({"tool_callers": dict(callers[d].most_common(40))} if d in callers else {}),
+                       **({"tool_caller_people": people[d]} if d in people else {}),
                        **({"who_and_what": per_day[d]} if per_day.get(d) else {})}
                       for d in sorted(set(daily) | set(per_day))],
             "who_and_what": ww,
+            "returning_callers": returning(back, back_since),
             "ai_referrals": dict(collections.Counter(ai).most_common()),
             "google_analytics": ga.SENDER.status(),   # since the server last started
             **{k: dict(v.most_common(25)) for k, v in by.items()}}
@@ -957,6 +1087,27 @@ def who_what_html(w: dict) -> str:
     return "".join(out) + (f"<ul class=note>{notes}</ul>" if notes else "")
 
 
+def returning_html(r: dict) -> str:
+    """The 'who came back' table of the stats page."""
+    if not r or not r.get("programs"):
+        return "<h2>Who came back</h2><p class=note>No program has called a tool yet.</p>"
+    kinds = {"app": "App a person works in", "tester": "Tester or directory checker", "plain": "Library name or none"}
+    need = r.get("return_days", RETURN_DAYS)
+    back = r.get("came_back") or []
+    lead = (f"<p><b>Back on {need} or more days: {E(', '.join(back))}.</b></p>" if back else
+            f"<p class=note>No app a person works in has called a tool on {need} different days yet.</p>")
+    rows = "".join(
+        f"<tr><td>{'<b>' if q['name'] in back else ''}{E(q['name'])}{'</b>' if q['name'] in back else ''}</td>"
+        f"<td>{E(kinds.get(q['kind'], q['kind']))}</td><td class=n>{q['days']:,}</td><td>{E(q['first'])}</td>"
+        f"<td>{E(q['last'])}</td><td class=n>{q['calls']:,}</td>"
+        f"<td class=n>{'' if q.get('most_callers_in_a_day') is None else format(q['most_callers_in_a_day'], ',')}</td>"
+        f"<td>{E(', '.join(f'{k} {v:,}' for k, v in q['tools'].items()))}</td></tr>" for q in r["programs"])
+    return (f"<h2>Who came back: programs that called tools, last {r.get('window_days', RETURN_WINDOW)} days</h2>{lead}"
+            "<table><tr><th>Program</th><th>Kind</th><th class=n>Days with a tool call</th><th>First day</th>"
+            "<th>Last day</th><th class=n>Tool calls</th><th class=n>Most callers in a day</th><th>Tools used most</th></tr>"
+            f"{rows}</table><p class=note>{E(RETURN_NOTES['limit'])} {E(RETURN_NOTES['probes'])}</p>")
+
+
 def stats_html(s: dict, enquiries: list[dict] | None = None, feedback: list[dict] | None = None) -> str:
     def table(title, d, k="", v="Count"):
         if not d:
@@ -1000,6 +1151,7 @@ separately. Unique counts are approximate (a daily hash, nothing stored about pe
 {g_html}
 {eq_html}
 {fb_html}
+{returning_html(t.get("returning_callers") or {})}
 <h2>By day</h2><table><tr><th>Day</th><th class=n>Page views</th><th class=n>Visitors</th><th class=n>Suspected automated</th><th class=n>Crawler hits</th>
 <th class=n>MCP requests</th><th class=n>Tool calls</th><th class=n>Agents</th></tr>{dd}</table>
 <div class=grid><div>{table("Referrals from AI assistants", t.get("ai_referrals", {}), "Assistant")}</div>
@@ -1031,6 +1183,10 @@ def register(mcp) -> None:
         if not os.environ.get("STATS_KEY"):
             return Response("Not found", status_code=404)
         return Response("Login required", status_code=401, headers={"WWW-Authenticate": 'Basic realm="stats"'})
+
+    @mcp.custom_route(SEEN_PATH, methods=["POST"])
+    async def seen(request: Request) -> Response:   # counted by Analytics.record; nothing to do here
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @mcp.custom_route("/stats", methods=["GET"])
     async def stats(request: Request) -> Response:

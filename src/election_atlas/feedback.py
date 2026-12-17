@@ -126,7 +126,10 @@ PLAIN_CSS = """.fb .btn{display:inline-block;font:inherit;font-weight:400;line-h
 .fb .form-control:focus{border-color:#86b7fe}#fb-form{font-size:1rem;line-height:1.5}
 #fb-ask{bottom:2.5rem}"""   # the last rule keeps the question clear of the map's credit line
 
-SCRIPT = """<script>
+# The first line tells the server a browser ran this page (analytics.py counts a visit with no referrer as a person
+# only after it): a scraper that reads pages without running them never sends it.
+SCRIPT = """<script>try{if(navigator.sendBeacon)navigator.sendBeacon('/api/seen');else fetch('/api/seen',{method:'POST',keepalive:true})}catch(e){}</script>
+<script>
 (() => {
   const $ = s => document.querySelector(s);
   const dlg = $('#fb-dialog'), ask = $('#fb-ask'), form = $('#fb-form'), msg = $('#fb-msg'), send = form.querySelector('[type=submit]');

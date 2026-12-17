@@ -11,6 +11,10 @@ The officials table holds the people serving now; the atlas's districts are the 
   "Undecided" until the roster is reloaded. Senators work the same way, seat by seat.
 - State legislators carry a dated note in states whose seats were on the November 2026 ballot, and in districts whose
   lines changed they are re-tied to the old district most of the new one's residents lived in.
+- Governors, lieutenant governors, attorneys general and secretaries of state (table roster_officials, keyed to the
+  state) are shown as serving until the day their successor takes office, the winner as "<office>-elect" until then.
+  State legislators elected on November 3, 2026 (the same table, keyed to their district) appear as members-elect
+  until their chamber's new term begins; from that day members who did not win are dropped.
 - City council and county board members in places that elected members on November 3, 2026 carry
   `may_have_changed: true` and a note with their review date.
 
@@ -32,6 +36,7 @@ except Exception:   # no time zone database in the image: Eastern Standard Time 
 CONGRESS_SRC = "unitedstates-congress-legislators"
 STATE_LEG_SRC = "openstates-people"
 CD = "us:congressional_district:"
+LOCAL_SRC = "roster-local-officials-2026"   # local corrections in roster_officials (read after the change-over)
 SLD = ("us:state_senate_district:", "us:state_house_district:")
 LOCAL = ("us:council_district:", "us:county_district:")
 TAKES_OFFICE = "2027-01-03"   # the 120th Congress (20th Amendment)
@@ -303,7 +308,7 @@ def _local(out: list[dict], conn: sqlite3.Connection) -> list[dict]:
         f = flags.get(parent.get(o["geo_id"]))
         m = re.search(r"read (\d{4}-\d{2}-\d{2})", o.get("note") or "")
         reviewed = m.group(1) if m else (f["reviewed"] if f else None)
-        if f and o["geo_id"].startswith(LOCAL) and not (reviewed and reviewed >= LOCAL_RECHECK_FROM):
+        if f and o["geo_id"].startswith(LOCAL) and o.get("source_id") != LOCAL_SRC and not (reviewed and reviewed >= LOCAL_RECHECK_FROM):
             bodies = "County boards" if f["body"] == "county_board" else "City councils"
             why = {"listed": f"{f['name']} elected members of this body on November 3, 2026",
                    "state law": f"{bodies} in {f['region']} were elected on November 3, 2026",
@@ -315,6 +320,145 @@ def _local(out: list[dict], conn: sqlite3.Connection) -> list[dict]:
     return res
 
 
+# ---------- statewide officers and state legislators elected on November 3, 2026 (table roster_officials) ----------
+
+ROSTER_COLS = ("id", "geo_id", "office", "name", "party", "phone", "website", "contact_form", "term_start", "term_end",
+               "source_id")
+# The new-term sentence _state_legislators adds; replaced by a definite one where the winners are on file.
+TERM_NOTE = re.compile(r"\s*Elected before the November 2026 election[^.]*\.( Some of this chamber's seats were on the ballot\.)?")
+OFFICE_ORDER = {"U.S. Senator": 0, "Governor": 1, "Lieutenant Governor": 2, "Attorney General": 3,
+                "Secretary of State": 4}
+
+
+def office_rank(o: dict) -> int:
+    """Order of offices within one geography (a state: senators, then the governor and the other statewide officers)."""
+    return OFFICE_ORDER.get(o.get("office", "").removesuffix("-elect"), 9)
+
+
+def _base(r: sqlite3.Row) -> dict:
+    return {k: r[k] for k in ROSTER_COLS if r[k] is not None}
+
+
+def _when(iso: str | None) -> str:
+    return f"takes office {long_date(iso)}" if iso else "the date they take office is not on file"
+
+
+def _elect(r: sqlite3.Row, ph: str, label: str) -> dict:
+    """A winner (or 'Undecided') as an official: '<office>-elect' before their term starts, the officer after."""
+    src = f"results checked {r['as_of']}"
+    if r["status"] == "undecided":
+        o = {"id": r["id"], "geo_id": r["geo_id"], "office": r["office"] + ("-elect" if ph == "before" else ""),
+             "name": "Undecided", "status": "undecided", "source_id": r["source_id"],
+             "note": f"The November 3, 2026 race was not decided as of {r['as_of']}"
+                     + (f"; the winner {_when(r['term_start'])}." if ph == "before" else "; no result on file yet.")}
+        if r["term_start"]:
+            o["takes_office"] = r["term_start"]
+        return o
+    o = _base(r)
+    # local winners come from elections on many dates (Chandler in July, Columbus GA in May): no date is claimed
+    won = "elected" if r["source_id"] == LOCAL_SRC else "won on November 3, 2026"
+    if ph == "before":
+        o.update(office=r["office"] + "-elect", status="member-elect",
+                 note=f"{label}-elect, {_when(r['term_start'])} ({won}; {src}).")
+        if r["term_start"]:
+            o["takes_office"] = r["term_start"]
+    else:
+        o["note"] = f"Elected ({src})." if r["source_id"] == LOCAL_SRC else f"Elected November 3, 2026 ({src})."
+    return o
+
+
+def _statewide(r: sqlite3.Row, rows: list[sqlite3.Row], today: date) -> dict | None:
+    """One roster_officials row for a state (governor, attorney general...) as it stands on `today`, or None."""
+    iso = today.isoformat()
+    if r["term_end"] and r["term_end"] <= iso:
+        return None   # the term has ended (its successor's row takes over the same day)
+    if r["status"] == "serving":
+        o = _base(r)
+        nxt = [x for x in rows if x["geo_id"] == r["geo_id"] and x["office"] == r["office"] and x["status"] != "serving"
+               and x["term_start"] and x["term_start"] > iso]
+        notes = [r["note"]] if r["note"] else []
+        if nxt:
+            notes.append(f"Serving until {long_date(nxt[0]['term_start'])}.")
+        if notes:
+            o["note"] = " ".join(notes)
+        return o
+    return _elect(r, phase(today, r["term_start"]), r["office"])
+
+
+BODY_WORDS = re.compile(r"council|alder|supervisor|commission|board|legislat|selectm|freeholder|trustee", re.I)
+
+
+def _office_key(office: str) -> str:
+    """'Councilmember', 'Council Member', 'Alderperson' -> 'body'; 'Mayor-elect' -> 'mayor'."""
+    o = office.removesuffix("-elect").strip().lower()
+    return "body" if BODY_WORDS.search(o) else o
+
+
+def _same_person(winner: str, sitting: str, incumbent: bool) -> bool:
+    """Same last name, and either the same first initial or the list marks the winner as the sitting member
+    ('Bob Smith' re-elected as 'Robert Smith')."""
+    if _norm_last(winner) != _norm_last(sitting):
+        return False
+    return incumbent or winner.strip()[:1].lower() == sitting.strip()[:1].lower()
+
+
+def _roster_officials(out: list[dict], geo_ids: list[str], conn: sqlite3.Connection, today: date) -> list[dict]:
+    rows = _table(conn, f"SELECT * FROM roster_officials WHERE geo_id IN ({_q(len(geo_ids))})", list(geo_ids))
+    if not rows:
+        return out
+    added = [o for o in (_statewide(r, rows, today) for r in rows if r["geo_id"].startswith("us:state:")) if o]
+    loc = [r for r in rows if not r["geo_id"].startswith(("us:state:",) + SLD)]
+    if loc:   # local corrections: a row replaces everyone on file for the same office in the same geography
+        held = {(r["geo_id"], _office_key(r["office"])) for r in loc}
+        out = [o for o in out if (o["geo_id"], _office_key(o.get("office", ""))) not in held]
+        added += [o for o in (_statewide(r, rows, today) for r in loc) if o]
+    by_geo: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        if r["geo_id"].startswith(SLD):
+            by_geo.setdefault(r["geo_id"], []).append(r)
+    if not by_geo:
+        return out + added
+    res = []
+    matched: set[str] = set()   # roster row ids already shown through a sitting member
+    for o in out:
+        g = o["geo_id"]
+        rs = by_geo.get(g)
+        if not rs or o.get("source_id") != STATE_LEG_SRC:
+            res.append(o)
+            continue
+        takes = min((r["term_start"] for r in rs if r["term_start"]), default=None)
+        ph = phase(today, takes)
+        undecided = any(r["status"] == "undecided" for r in rs)
+        hit = next((r for r in rs if r["status"] == "elected" and r["id"] not in matched
+                    and _same_person(r["name"] or "", o["name"], bool(r["incumbent"]))), None)
+        o = {**o}
+        note = TERM_NOTE.sub("", o.pop("note", "") or "").strip()
+        if hit:   # re-elected (or, after a reload, the new member already listed by Open States)
+            matched.add(hit["id"])
+            what = "Re-elected" if hit["incumbent"] else "Elected"
+            add = (f"{what} November 3, 2026; the new term begins {long_date(takes)}." if ph == "before" and takes
+                   else f"{what} November 3, 2026.")
+        elif ph == "after" and not undecided:
+            continue   # their term ended; the winner is shown instead
+        elif ph == "before" and takes:
+            add = f"Serving until {long_date(takes)}."
+        else:
+            add = ""
+        full = " ".join(x for x in (note, add) if x)
+        if full:
+            o["note"] = full
+        res.append(o)
+    for g, rs in by_geo.items():
+        takes = min((r["term_start"] for r in rs if r["term_start"]), default=None)
+        ph = phase(today, takes)
+        for r in rs:
+            if r["id"] in matched or r["status"] not in ("elected", "undecided"):
+                continue
+            label = "Member" if r["office"] in ("Assembly Member", "Delegate") else r["office"].split()[-1]
+            added.append(_elect(r, ph, label))
+    return res + added
+
+
 def adjust(out: list[dict], geo_ids: list[str], conn: sqlite3.Connection, today: date | None = None,
            point: bool = True) -> list[dict]:
     """Officials (as officials_for builds them) as they stand on `today` (default: today in Washington, D.C.).
@@ -323,6 +467,7 @@ def adjust(out: list[dict], geo_ids: list[str], conn: sqlite3.Connection, today:
     majority = FOR_POINT if point else FOR_AREA
     out = _congress(out, geo_ids, conn, today, majority)
     out = _state_legislators(out, conn, today, majority)
+    out = _roster_officials(out, geo_ids, conn, today)
     return _local(out, conn)
 
 
@@ -331,7 +476,9 @@ def caveat(o: dict) -> str | None:
     """A few words for an official's line on an address card (lookup.py), from their status and note."""
     note = o.get("note") or ""
     if o.get("status") == "member-elect":
-        return f"member-elect, takes office {long_date(o['takes_office'])}" if o.get("takes_office") else "member-elect"
+        office = o.get("office", "").removesuffix("-elect")
+        who = "member-elect" if office not in OFFICE_ORDER or office == "U.S. Senator" else f"{office.lower()}-elect"
+        return f"{who}, takes office {long_date(o['takes_office'])}" if o.get("takes_office") else who
     if o.get("status") == "undecided":
         return "race not yet decided"
     if o.get("status") == "previous map" or "previous" in note and "map" in note:

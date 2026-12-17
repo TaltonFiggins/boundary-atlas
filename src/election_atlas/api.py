@@ -258,6 +258,8 @@ def address_answer(params: dict) -> tuple[int, dict]:
     want = _flag(params.get("officials"))
     res = S.lookup_address(address, _levels(params.get("levels")), include_officials=want)
     if res.get("error"):
+        if res.get("canada"):
+            return 404, {"error": res["error"], "matched": False}
         if res.get("matched") is False:
             return 404, {"error": "The U.S. Census Geocoder found no match for that address. Check the street, city "
                                   "and state. PO boxes and new construction may not match.", "matched": False}

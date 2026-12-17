@@ -61,6 +61,20 @@ def test_demo_page_has_a_copy_link_button_and_reads_the_fragment(client):
     assert "address=" not in t.split("function remember")[1].split("function submit")[0]
 
 
+def test_demo_page_leads_an_address_with_its_officials_and_offers_the_next_step(client):
+    t = client.get("/demo").text
+    answer, mapdiv, result = t.index('<div id="answer"'), t.index('<div id="map"'), t.index('<div id="result"')
+    assert mapdiv < answer < result                           # in the panel, above the ZIP's lists
+    assert "#panel { display: contents; }" in t and "#answer { order: 1; }" in t and "#map { order: 2;" in t   # phone: answer, then map
+    render = t[t.index("function renderAnswer"):t.index("function renderCalls")]
+    assert render.index("Who represents") < render.index("<h3>Districts</h3>")
+    assert "c.kind === 'official'" in render and 'href="tel:' in render and "Contact form" in render
+    assert "Copy the answer" in render and 'href="#get">Add to Claude, ChatGPT or Cursor' in render
+    text = render[render.index("function answerText"):]
+    assert "pointHash" not in text and "shareUrl" not in text and "lat" not in text   # the copied text carries no link to the lookup
+    assert "Add it to Claude, ChatGPT or Cursor. Free." in t
+
+
 def test_demo_page_escapes_injected_config(client, monkeypatch):
     monkeypatch.setenv("DONATE_URL", "https://x.test/</script><script>alert(1)</script>")
     r = client.get("/demo")
@@ -439,6 +453,9 @@ def test_llms_txt(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     t = r.text
     assert t.startswith("# Boundary Atlas\n\n> ")                   # llmstxt.org: H1, then a blockquote summary
+    top = t.split("\n\n")[1]                                          # the summary says the one job, free, and how to add it
+    assert "takes a US address" in top and "names the officials" in top and "free" in top and "no sign-in" in top
+    assert "Claude, ChatGPT or Cursor" in top and "https://atlas.test/mcp" in top
     assert "https://atlas.test/mcp" in t and "claude mcp add --transport http boundary-atlas" in t
     assert "/city/<state>/<name>" in t and "Election Atlas" not in t
     assert "https://atlas.test/llms-full.txt" in t
@@ -462,7 +479,8 @@ def test_home_page_is_crawlable_with_structured_data(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
     t = r.text
-    assert "<h1>Boundaries for AI agents.</h1>" in t and "Election Atlas" not in t
+    assert "<h1>Type an address. Get every district it is in and who represents it.</h1>" in t and "Election Atlas" not in t
+    assert "<title>Boundary Atlas: every district and elected official for any US address</title>" in t
     assert "What people use it for" in t and "voting precincts" in t
     assert '<link rel=canonical href="https://atlas.test/">' in t and 'og:image" content="https://atlas.test/og.jpg"' in t
     ld = json.loads(t.split('<script type="application/ld+json">', 1)[1].split("</script>", 1)[0])
@@ -548,28 +566,97 @@ def test_zip_page_answers_the_district_question(client):
     r = client.get("/zip/07102")
     assert r.status_code == 200 and r.headers["cache-control"].startswith("public")
     t = r.text
-    answer = ("ZIP code 07102 is in Newark (90% of residents), in Essex County, New Jersey. 10% of its residents live "
-              "outside city limits. It is in New Jersey's 10th congressional district (90%) and New Jersey's 8th "
-              "congressional district (10%). Its state senate district is State Senate District 29; its state house "
-              "district is Assembly District 29.")
-    assert html.escape(answer) in t
+    answer = ("ZIP code 07102 (Newark, NJ) spans 2 congressional districts, New Jersey's 10th congressional district "
+              "(90% of residents) and New Jersey's 8th congressional district (10%), in Essex County. Its state senate "
+              "district is State Senate District 29; its state house district is Assembly District 29.")
+    reps = ("It is represented by Newark Mayor Mayor Newark; U.S. Representative Test Rep Ten (D) in NJ-10 or a vacant "
+            "seat in NJ-08, depending on the address; U.S. Senators Senator One (D) and Senator Two (R); and State "
+            "Senator Senator Twenty-Nine (D).")
+    place = "ZIP code 07102 is in Newark (90% of residents), in Essex County, New Jersey. 10% of its residents live outside city limits."
+    # the answer is in the HTML the server sends, at the top: districts and county, then the officials by name
+    assert f"<h1>What district is ZIP code 07102 in?</h1>\n<p class=lead>{html.escape(answer + ' ' + reps)}</p>" in t
+    assert html.unescape(t.split("<title>")[1].split("</title>")[0]).startswith("What district is ZIP code 07102 in? Newark, NJ")
+    desc = html.unescape(t.split('<meta name=description content="')[1].split('"')[0])
+    assert desc.startswith("ZIP code 07102 (Newark, NJ) spans 2 congressional districts") and "Test Rep Ten" in desc
+    # it spans districts: say so and put the address box there, before the tables
+    assert "ZIP code 07102 crosses district lines" in t and "Try:" not in t
+    assert t.index("<p class=lead>") < t.index("crosses district lines") < t.index("<form id=f ") < t.index("<table")
+    assert f"<p>{html.escape(place)}</p>" in t
     assert "General Assembly District 29" not in t                       # fixture names it "Assembly District 29"
     assert '<link rel=canonical href="https://atlas.test/zip/07102">' in t
     assert 'href="/congressional-district/nj-10"' in t and 'href="/state/nj"' in t and 'href="/demo?zip=07102"' in t
     assert 'related_geographies(id="us:zcta:07102")' in html.unescape(t)
     ld = {g["@type"]: g for g in _ld(t)}
-    assert [q["name"] for q in ld["FAQPage"]["mainEntity"]] == [
-        "What city and county is ZIP code 07102 in?", "What congressional district is ZIP code 07102 in?"]
-    assert ld["FAQPage"]["mainEntity"][0]["acceptedAnswer"]["text"] == answer
+    assert [(q["name"], q["acceptedAnswer"]["text"]) for q in ld["FAQPage"]["mainEntity"]] == [
+        ("What district is ZIP code 07102 in?", answer), ("Who represents ZIP code 07102?", reps),
+        ("What city and county is ZIP code 07102 in?", place)]
+    assert ld["Place"]["description"] == answer + " " + reps
     assert ld["Place"]["address"]["addressLocality"] == "Newark"
     assert 'href="/city/nj/newark"' in t
     assert ld["Place"]["address"]["postalCode"] == "07102"
     assert [i["name"] for i in ld["BreadcrumbList"]["itemListElement"]] == ["Home", "New Jersey", "ZIP 07102"]
 
 
+def test_city_page_names_who_represents_it_and_offers_the_address_box(client):
+    t = client.get("/city/nj/newark").text
+    lead = html.unescape(t.split("<p class=lead>")[1].split("</p>")[0])
+    assert lead == ("Newark is a city in Essex County, New Jersey, with 311,549 residents in 2020. It spans 2 congressional "
+                    "districts: NJ-10 (85%) and NJ-08 (15%). Its state senate district is State Senate District 29; its "
+                    "state house district is Assembly District 29. It is represented by Mayor Mayor Newark; U.S. "
+                    "Representative Test Rep Ten (D) in NJ-10 or a vacant seat in NJ-08, depending on the address; U.S. "
+                    "Senators Senator One (D) and Senator Two (R); and State Senator Senator Twenty-Nine (D).")
+    assert "<h1>What district is Newark, New Jersey in?</h1>" in t
+    assert "<title>What district is Newark, New Jersey in? " in t
+    assert "Newark crosses district lines" in t and t.index("<p class=lead>") < t.index("<form id=f ") < t.index("<table")
+    qa = {q["name"]: q["acceptedAnswer"]["text"] for q in {g["@type"]: g for g in _ld(t)}["FAQPage"]["mainEntity"]}
+    assert qa["Who represents Newark, New Jersey?"].startswith("It is represented by Mayor Mayor Newark; ")
+
+
+def test_reps_sentence_rules():
+    from election_atlas import pages
+    rep = lambda n, gid, **kw: {"geo_id": gid, "office": "U.S. Representative", "name": n, "party": "Democrat", **kw}
+    one = pages.reps_sentence({"officials": [rep("A", "us:congressional_district:3410")]}, "NJ-10")
+    assert one == "NJ-10 is represented by U.S. Representative A (D)."
+    # a member-elect is a clause of their own, with the date
+    elect = {**rep("B", "us:congressional_district:3410", status="member-elect", takes_office="2027-01-03"),
+             "office": "U.S. Representative-elect"}
+    assert pages.reps_sentence({"officials": [rep("A", "us:congressional_district:3410"), elect]}) == (
+        "It is represented by U.S. Representative A (D), and U.S. Representative-elect B (D), from January 3, 2027.")
+    # a sitting member who won their redrawn district is named as its member; the newcomer next door keeps "-elect"
+    kept = {**elect, "name": "K", "geo_id": "us:congressional_district:3411", "share": 0.8,
+            "note": "Member-elect, takes office January 3, 2027. Serving until then under the previous map, in a district "
+                    "that held about 74% of this district's residents."}
+    old = rep("O", "us:congressional_district:3410", share=0.2, status="previous map")
+    assert pages.reps_sentence({"officials": [kept, old, {**elect, "share": 0.2}]}) == (
+        "It is represented by U.S. Representative K (D) in NJ-11 or O (D) in NJ-10, depending on the address, and "
+        "U.S. Representative-elect B (D) in NJ-10, from January 3, 2027.")
+    assert pages.reps_sentence({"officials": [{**kept, "share": 1.0}]}) == "It is represented by U.S. Representative K (D)."
+    # past three districts only the count; a district with under 2% of residents is left to the table
+    many = [rep(f"M{i}", f"us:congressional_district:34{i:02d}", share=0.25) for i in range(1, 5)]
+    assert pages.reps_sentence({"officials": many}) == "It is represented by one of 4 U.S. Representatives, depending on the address."
+    sliver = [rep("A", "us:congressional_district:3410", share=0.99), rep("Z", "us:congressional_district:3408", share=0.01)]
+    assert pages.reps_sentence({"officials": sliver}) == "It is represented by U.S. Representative A (D)."
+    assert pages.reps_sentence({"officials": []}) == ""
+    # at the state only the U.S. Senators are named; the governor and other statewide officers stay in the table
+    state = [{"geo_id": "us:state:34", "office": "U.S. Senator", "name": "S One", "party": "Democrat"},
+             {"geo_id": "us:state:34", "office": "Governor", "name": "G One", "party": "Democratic"},
+             {"geo_id": "us:state:34", "office": "Attorney General-elect", "name": "AG Two", "status": "member-elect",
+              "takes_office": "2027-01-19"}]
+    assert pages.reps_sentence({"officials": state}) == "It is represented by U.S. Senator S One (D)."
+    assert pages.reps_sentence({"officials": [], "vacant_districts": ["us:congressional_district:3408"]}) == "Its U.S. House seat is vacant."
+
+
 def test_district_and_state_pages(client):
     t = client.get("/congressional-district/nj-10").text
     assert "<h1>New Jersey&#x27;s 10th congressional district (NJ-10)</h1>" in t
+    assert "<title>Who represents NJ-10? New Jersey&#x27;s 10th congressional district" in t
+    assert html.unescape(t.split("<p class=lead>")[1].split("</p>")[0]).startswith(
+        "New Jersey's 10th congressional district (NJ-10) is represented by U.S. Representative Test Rep Ten (D), and "
+        "U.S. Senators Senator One (D) and Senator Two (R). It lies within Essex County")
+    assert "crosses district lines" not in t
+    v = html.unescape(client.get("/congressional-district/nj-08").text.split("<p class=lead>")[1].split("</p>")[0])
+    assert v.startswith("New Jersey's 8th congressional district (NJ-08) is represented by U.S. Senators Senator One (D) "
+                        "and Senator Two (R). Its U.S. House seat is vacant. It lies within")
     assert 'href="/zip/07102"' in t and "Essex County" in t
     assert client.get("/congressional-district/NJ-10").status_code == 200   # case-insensitive
     s = client.get("/state/nj").text
@@ -821,6 +908,8 @@ def test_officials_on_pages_and_lookup(client, monkeypatch):
     assert "U.S. Representative" in labels and labels.count("U.S. Senator") == 2
     rep = next(i for i in d["items"] if i["label"] == "U.S. Representative")
     assert rep["name"] == "Test Rep Ten (D)" and rep["external"] is True
+    assert rep["kind"] == "official" and "phone" in rep and "contact" in rep   # the map page lists officials first
+    assert all(i.get("kind") in (None, "link") for i in d["items"] if i["label"] in ("County", "City website"))
 
 
 
@@ -903,10 +992,15 @@ def test_pages_use_the_bootstrap_stylesheet_served_here(client):
     assert "immutable" in r.headers["cache-control"]
 
 
-def test_home_page_leads_with_the_install_block(client):
+def test_home_page_leads_with_the_one_job_then_the_address_box_then_the_install_block(client):
     t = client.get("/").text
     assert t.count('id=connect') == 1 and 'href="#connect"' in t
-    assert t.index("Add it to your agent") < t.index("Look up any address") < t.index('src="/og.jpg"')
+    lead = t.split("<p class=lead>", 1)[1].split("</p>", 1)[0]       # what an assistant reads first, in the HTML itself
+    assert "takes a US address" in lead and "names the officials" in lead and "free" in lead and "no sign-in" in lead
+    assert "Claude, ChatGPT or Cursor" in lead and "https://atlas.test/mcp" in lead
+    assert t.index("<h1>") < t.index("<p class=lead>") < t.index("<form id=f") < t.index("id=connect") < t.index('src="/og.jpg"')
+    assert "Add it to Claude, ChatGPT or Cursor</h2>" in t
+    assert f"{len(site.tool_names()) - 1} read-only tools" in t
     assert t.count("claude mcp add --transport http boundary-atlas") == 1          # the snippets are on the page once
     assert t.count("data-copy") >= 4 and "navigator.clipboard" in t and "loading=lazy" in t
     assert "<li>Choose Add custom connector.</li>" in t and "requests a minute" in t
@@ -924,7 +1018,7 @@ def test_favicon_and_home_links(client):
 
 def test_home_page_has_the_address_lookup(client):
     t = client.get("/").text
-    assert "<h2>Look up any address</h2>" in t and '<form id=f class="lookup' in t
+    assert '<form id=f class="lookup' in t and "Your address isn't stored." in t
     assert "fetch('/api/address'" in t and 'data-addr="233 S Wacker Dr, Chicago, IL 60606"' in t
     assert "?address=" not in t                                        # the address never goes in a URL
     l = client.get("/lookup").text
@@ -1066,6 +1160,64 @@ def test_analytics_splits_the_signs_of_real_use_by_day(tracked):
     assert (day["google_visits"], day["ai_link_visits"], day["data_page_views"]) == (1, 1, 1)
     assert day["assistant_fetches"] == 1 and day["lookups"] == 1
     assert day["tool_calls"] == 3 and day["tool_callers"] == {"Cursor": 2, "some-probe": 1}
+
+
+def _tool_call(c, agent, tool="locate_point", ip=None):
+    headers = {"accept": "application/json, text/event-stream", "user-agent": agent}
+    return c.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": tool, "arguments": {"lat": 40.735, "lon": -74.19}}}, headers=headers)
+
+
+def test_who_came_back_names_an_app_on_its_third_day(tracked):
+    c, analytics = tracked
+    from datetime import UTC, datetime, timedelta
+    day = lambda n: (datetime.now(UTC) - timedelta(days=n)).strftime("%Y-%m-%d")
+    for agent in ("Cursor/1.0", "Cursor/1.0", "BrickBlueBot/2.0", "python-httpx/0.27"):
+        _tool_call(c, agent)
+    _tool_call(c, "Cursor/1.0", tool="__no_such_tool__")              # a probe for a made-up tool is not use
+    _tool_call(c, "codex-mcp-client/0.9", tool="__no_such_tool__")
+    assert analytics.summary()["returning_callers"]["came_back"] == []   # one day is not coming back
+    conn = analytics.connect()
+    conn.executemany("INSERT INTO counts (day, kind, key, sub, n) VALUES (?, 'tool', ?, ?, ?)", [
+        (day(1), "locate_point", "Cursor", 4), (day(40), "find_officials", "Cursor", 1),      # Cursor: 3 days in all
+        (day(1), "locate_point", "BrickBlueBot", 2), (day(2), "locate_point", "BrickBlueBot", 2),
+        (day(1), "locate_point", "claude-code", 1), (day(2), "locate_point", "claude-code", 1),   # only 2 days
+        (day(1), "locate_point", "python-httpx", 1), (day(2), "locate_point", "python-httpx", 1),
+        (day(120), "locate_point", "Windsurf", 9)])                                               # too long ago
+    conn.commit()
+    conn.close()
+    s = analytics.summary()
+    r = s["returning_callers"]
+    assert r["came_back"] == ["Cursor"] and r["return_days"] == 3 and r["window_days"] == 90
+    by = {p["name"]: p for p in r["programs"]}
+    assert set(by) == {"Cursor", "claude-code", "python-httpx", "BrickBlueBot"}
+    assert [p["name"] for p in r["programs"]] == ["Cursor", "claude-code", "python-httpx", "BrickBlueBot"]
+    cursor = by["Cursor"]
+    assert (cursor["kind"], cursor["days"], cursor["calls"]) == ("app", 3, 7)
+    assert cursor["first"] == day(40) and cursor["last"] == day(0) and cursor["recent_days"] == [day(40), day(1), day(0)]
+    assert cursor["tools"] == {"locate_point": 6, "find_officials": 1}
+    assert cursor["most_callers_in_a_day"] == 1                      # two calls today, one caller
+    assert (by["BrickBlueBot"]["kind"], by["BrickBlueBot"]["days"]) == ("tester", 3)
+    assert (by["python-httpx"]["kind"], by["python-httpx"]["days"]) == ("plain", 3)
+    assert by["claude-code"]["most_callers_in_a_day"] is None        # no call since callers were counted
+    today = s["daily"][-1]
+    assert today["tool_caller_people"] == {"Cursor": 1, "BrickBlueBot": 1, "python-httpx": 1}   # no probe-only caller
+    assert not any(k.startswith("uniques_tool") for k in today)
+    page = analytics.stats_html(s)
+    assert "Back on 3 or more days: Cursor." in page and "<b>Cursor</b>" in page and "Windsurf" not in page
+
+
+@pytest.mark.parametrize("name,kind", [
+    ("Cursor", "app"), ("Claude-User", "app"), ("codex-mcp-client", "app"), ("claude-code", "app"),
+    ("Visual Studio Code", "app"), ("openai-mcp", "app"),
+    ("BrickBlueBot", "tester"), ("KitScout-LiveCheck", "tester"), ("FaceabotProbe", "tester"), ("mcp-index", "tester"),
+    ("directory-self-test", "tester"), ("mcp-geo-measurement", "tester"), ("claude-directory-probe", "tester"),
+    ("Toolhub-Crawler", "tester"), ("agent2tool-verify", "tester"),
+    ("curl", "plain"), ("Go-http-client", "plain"), ("python-httpx", "plain"), ("node", "plain"), ("Mozilla", "plain"),
+    ("unknown", "plain")])
+def test_caller_kind(name, kind):
+    from election_atlas import analytics
+    assert analytics.caller_kind(name) == kind
 
 
 def test_links_from_the_sites_other_addresses_are_not_referrals(tracked, monkeypatch):

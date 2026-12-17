@@ -152,7 +152,7 @@ def describe(lat: float, lon: float) -> dict:
     city = by.get("place") or (town if town_is_city else None)   # the municipality: a city, or a township
     if country == "US":
         geos = ([city["id"]] if city else []) + [
-            by[l]["id"] for l in ("council_district", "county_district", "congressional_district", "state",
+            by[l]["id"] for l in ("council_district", "county", "county_district", "congressional_district", "state",
                                   "state_senate_district", "state_house_district") if l in by]
         names = {r["id"]: r["name"] for r in rows}
         for o in pages.dedupe_dc_wards(S.officials_for(geos)):
@@ -168,7 +168,8 @@ def describe(lat: float, lon: float) -> dict:
                 dname = names.get(o["geo_id"], "")
                 detail = " · ".join(x for x in (dname, detail) if x)
             items.append({"label": pages.office_title(o["office"], o["geo_id"]), "name": o["name"] + (f" ({party})" if party else ""),
-                          "detail": detail, "url": o.get("website"), "id": o["id"], "external": True})
+                          "detail": detail, "url": o.get("website"), "id": o["id"], "external": True,
+                          "kind": "official", "phone": o.get("phone"), "contact": o.get("contact_form")})
     units = {"place": city, "county": by.get("county"), "census_subdivision": by.get("census_subdivision")}
     links = S.links_for([u["id"] for u in units.values() if u])
     for lvl, label in (("place", "City website"), ("county", "County website"), ("census_subdivision", "Municipal website")):
@@ -177,10 +178,10 @@ def describe(lat: float, lon: float) -> dict:
             for l in links.get(u["id"], []):
                 if l["kind"] == "council":
                     items.append({"label": "City council", "name": l.get("label") or "City council", "detail": "",
-                                  "url": l["url"], "id": u["id"], "external": True})
+                                  "url": l["url"], "id": u["id"], "external": True, "kind": "link"})
                 if l["kind"] == "website":
                     items.append({"label": label, "name": l["url"].split("//", 1)[-1].rstrip("/"), "detail": u["name"],
-                                  "url": l["url"], "id": u["id"], "external": True})
+                                  "url": l["url"], "id": u["id"], "external": True, "kind": "link"})
     return {"lat": lat, "lon": lon, "country": country, "items": items}
 
 
@@ -209,9 +210,10 @@ EXAMPLES = [("Willis Tower, Chicago", "233 S Wacker Dr, Chicago, IL 60606"),
             ("The White House", "1600 Pennsylvania Ave NW, Washington, DC 20500")]
 
 
-def widget_html() -> str:
-    """The address form, example buttons, results area and script. Used on /lookup and the home page. The address is
-    POSTed in the body (never a URL), so it stays out of logs and history."""
+def widget_html(examples: bool = True) -> str:
+    """The address form, example buttons (examples=True), results area and script. Used on /lookup, the home page and
+    place pages that span districts. The address is POSTed in the body (never a URL), so it stays out of logs and
+    history."""
     tries = " · ".join(f'<button type=button class="btn btn-link btn-sm p-0 align-baseline" data-addr="{E(addr)}">{E(label)}</button>'
                        for label, addr in EXAMPLES)
     return """<form id=f class="lookup row g-2" autocomplete=on>
@@ -220,7 +222,7 @@ def widget_html() -> str:
   <div class=col-auto><button class="btn btn-primary" type=submit>Map it</button></div>
   <div class=col-auto><button class="btn btn-outline-secondary" type=button id=geo>Use my location</button></div>
 </form>
-<div class="try note mt-2">Try: """ + tries + """</div>
+""" + ('<div class="try note mt-2">Try: ' + tries + "</div>" if examples else "") + """
 <div id=msg class="note mt-2" role=status></div>
 <div id=out></div>
 <script>

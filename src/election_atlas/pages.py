@@ -316,6 +316,102 @@ def officials_html(res: dict, title: str = "Who represents it", show_share: bool
             f"{' Sources: ' + E(attrib) + '.' if attrib else ''}</p>")
 
 
+_PARTY_SHORT = {**PARTY, "Democratic": "D"}
+_SEAT_LEVELS = ("congressional_district", "state", "state_senate_district", "state_house_district")
+
+
+def reps_sentence(res: dict, subject: str = "It") -> str:
+    """A find_officials() result as one sentence for the top of a page: 'It is represented by U.S. Representative A (R);
+    U.S. Senators B (R) and C (R); State Senator D (D); and State Representative E (D).'
+    Where the area spans two or three districts of a kind, each member is named with the district ('A (R) in TX-11 or
+    B (R) in TX-10, depending on the address'); past three only the count is given. A member-elect is a clause of their
+    own with the date they take office. A mayor is named for a city, and for a ZIP nearly all inside one city."""
+    offs = [o for o in dedupe_dc_wards(res.get("officials", [])) if o.get("status") != "undecided"]
+    ids = sorted({o["geo_id"] for o in offs})
+    dnames = dict(_db().execute(f"SELECT id, name FROM geographies WHERE id IN ({','.join('?' * len(ids))})",
+                                ids).fetchall()) if ids else {}
+
+    def who(o: dict) -> str:
+        party = (o.get("party") or "").split("/")[0]   # 'Democratic/Working Families' -> D
+        party = _PARTY_SHORT.get(party, party)
+        return o["name"] + (f" ({party})" if party else "")
+
+    def district(gid: str) -> str:
+        level, code = gid.split(":")[1], gid.rsplit(":", 1)[1]
+        if level == "congressional_district":
+            region = next((k for k, v in states().items() if v["fips"] == code[:2]), "")
+            return cd_label(code, region, True) if region else ""
+        m = re.search(r"(District|Ward) \S+$", dnames.get(gid, ""))
+        return m.group(0) if m else dnames.get(gid, "")
+
+    # A sitting member who won their redrawn district is listed once, as its member-elect, with a note that they serve
+    # until then under the previous map: they represent it now, so they are named as the member, not as an "-elect".
+    serving = lambda o: o.get("status") != "member-elect" or "Serving until then" in (o.get("note") or "")
+    clauses, vacant = [], ""
+    for o in offs:
+        if o["geo_id"].split(":")[1] in ("place", "county_subdivision") and o["office"].lower() == "mayor":
+            if "share" not in o:
+                clauses.append(f"Mayor {who(o)}")
+            elif o["share"] >= 0.9:
+                clauses.append(f"{place_name(dnames.get(o['geo_id'], ''))} Mayor {who(o)}".strip())
+            break
+    for level in _SEAT_LEVELS:
+        groups: dict[str, list] = {}
+        for o in offs:
+            if o["geo_id"].split(":")[1] != level:
+                continue
+            if level == "state" and o["office"].removesuffix("-elect") != "U.S. Senator":
+                continue   # the governor and the other statewide officers are in the table below
+            groups.setdefault(o["geo_id"], []).append(o)
+        if level == "congressional_district":
+            if not groups and res.get("vacant_districts"):
+                vacant = " Its U.S. House seat is vacant."
+            elif groups:
+                groups.update({v: [] for v in res.get("vacant_districts", [])})
+        if not groups:
+            continue
+        share = lambda members: max((o.get("share", 1.0) for o in members), default=0.5)
+        first = next(m for m in groups.values() if m)[0]
+        office = office_title(first["office"].removesuffix("-elect"), first["geo_id"])
+        total = len(groups)   # the count matches the districts counted in the sentence before
+        if any(share(m) >= 0.02 for m in groups.values()):   # a district holding under 2% of residents is left to the table
+            groups = {g: m for g, m in groups.items() if share(m) >= 0.02}
+        split = len(groups) > 1
+        if len(groups) > 3:
+            clauses.append(f"one of {total} {office}s, depending on the address")
+            continue
+        ordered = sorted(groups.items(), key=lambda kv: -share(kv[1]))
+        sitting, elect = [], []
+        for gid, members in ordered:
+            where = f" in {district(gid)}" if split and district(gid) else ""
+            now = [o for o in members if serving(o)]
+            if now:
+                sitting.append((len(now), _join([who(o) for o in now]) + where))
+            elif not members:
+                sitting.append((1, "a vacant seat" + where))
+            for o in members:
+                if not serving(o):
+                    when = f", from {long_date(o['takes_office'])}" if o.get("takes_office") else ""
+                    elect.append(f"{office_title(o['office'], gid)} {who(o)}{where}{when}")
+        if sitting:
+            plural = "s" if max(n for n, _ in sitting) > 1 else ""
+            names = [t for _, t in sitting]
+            clauses.append(f"{office}{plural} " + (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1 else names[0])
+                           + (", depending on the address" if split else ""))
+        clauses += elect
+    if not clauses:
+        return vacant.strip()
+    body = ", and ".join(clauses) if len(clauses) < 3 else "; ".join(clauses[:-1]) + "; and " + clauses[-1]
+    return f"{subject} is represented by {body}.{vacant}"
+
+
+def address_box(what: str) -> str:
+    """The address form, for a place that spans districts: the exact answer needs the street address."""
+    from election_atlas import lookup
+    return (f"<p class=mb-2>{E(what)} crosses district lines, so the exact districts and officials depend on the street "
+            f"address. Type yours:</p>{lookup.WIDGET_CSS}{lookup.widget_html(examples=False)}")
+
+
 def legislative_section(region: str, table, council_shown: bool = False) -> str:
     """The 'State legislative districts' block of a ZIP or city page. DC has no legislature: its wards are shown as
     council wards (and left out when the page already lists the city's council districts), and it has no state house."""
@@ -443,18 +539,24 @@ def zip_page(code: str) -> str | None:
     where = f"{place}, {z['region']}"
     county_txt = _join([r["name"] + (f" ({pct(r['weight'])})" if len(counties) > 1 else "") for r in counties]) if counties else ""
     city_txt, rest = _city_phrase(cities)
-    title = f"ZIP code {code} ({where}): city, county, congressional and legislative districts"
+    title = f"What district is ZIP code {code} in? {where}: congressional and state districts, county, representatives"
     if city_txt:
-        answer = f"ZIP code {code} is in {city_txt}, in {county_txt or st['name']}, {st['name']}.{rest}"
+        place_answer = f"ZIP code {code} is in {city_txt}, in {county_txt or st['name']}, {st['name']}.{rest}"
     else:
-        answer = f"ZIP code {code} is in {county_txt or st['name']}, {st['name']}, outside any city or Census-designated place."
-    if cds:
-        cd_parts = [f"{cd_label(r['code'], r['region'])} ({pct(r['weight'])})" if len(cds) > 1
-                    else cd_label(r["code"], r["region"]) for r in cds]
-        answer += f" It is in {_join(cd_parts)}."
-    leg = []
+        place_answer = f"ZIP code {code} is in {county_txt or st['name']}, {st['name']}, outside any city or Census-designated place."
+    in_county = f", in {county_txt}" if county_txt else f", in {st['name']}"
+    if len(cds) == 1:
+        answer = f"ZIP code {code} ({where}) is in {cd_label(cds[0]['code'], cds[0]['region'])}{in_county}."
+    elif cds:
+        cd_parts = [f"{cd_label(r['code'], r['region'])} ({pct(r['weight'])}{' of residents' if i == 0 else ''})"
+                    for i, r in enumerate(cds)]
+        answer = f"ZIP code {code} ({where}) spans {len(cds)} congressional districts, {_join(cd_parts)}{in_county}."
+    else:
+        answer = f"ZIP code {code} ({where}) is{in_county[1:]}."
+    leg, leg_split = [], False
     for level, noun in (("state_senate_district", "state senate"), ("state_house_district", "state house")):
         ds = [r for r in by.get(level, []) if r["weight"] > 0]
+        leg_split = leg_split or len(ds) > 1
         if ds and level == "state_senate_district" and z["region"] == "DC":
             noun = level_name(level, "DC").lower()
         if ds:
@@ -464,9 +566,11 @@ def zip_page(code: str) -> str | None:
                 leg.append(f"Its {noun}{'s are' if len(ds) > 1 else ' is'} {_join(names)}")
             else:
                 leg.append(f"{'Its' if not leg else 'its'} {noun} {'districts are' if len(ds) > 1 else 'district is'} {_join(names)}")
-    if leg:
-        answer += " " + "; ".join(leg) + "."
-    desc = answer if len(answer) <= 300 else answer[:297] + "…"
+    officials = site._server().find_officials(id=z["id"])
+    reps = reps_sentence(officials)
+    desc = answer + (" " + reps if reps else "")   # the names before the state districts: search results cut it short
+    desc = desc if len(desc) <= 300 else desc[:297] + "…"
+    lead = answer + (" " + "; ".join(leg) + "." if leg else "") + (" " + reps if reps else "")
 
     def table(level: str, link=None) -> str:
         rs = by.get(level, [])
@@ -489,15 +593,15 @@ def zip_page(code: str) -> str | None:
              (str(len(precincts)), "voting precincts")]
     c_html, c_ld = crumbs([("Home", "/"), (st["name"], f"/state/{z['region'].lower()}"), (f"ZIP {code}", None)])
     also = f" It also crosses into {_join(extra['also_in'])}." if extra.get("also_in") else ""
-    body = f"""{c_html}<h1>ZIP code {E(code)}: {E(where)}</h1>
-<p class=lead>{E(answer)}</p>
+    body = f"""{c_html}<h1>What district is ZIP code {E(code)} in?</h1>
+<p class=lead>{E(lead)}</p>
+{address_box(f"ZIP code {code}") if split or leg_split else ''}
+<p>{E(place_answer)}</p>
 {facts_html(facts)}
 <p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/demo?zip={E(code)}">See it on the map</a><a class="btn btn-outline-secondary" href="/state/{E(z['region'].lower())}">All of {E(st['name'])}</a></p>
 <h2>City and county</h2>{table('place', city_link) or '<p class=note>Outside any city or Census-designated place.</p>'}<br>{table('county')}<br>{table('county_subdivision')}
 <h2>Congressional district{'s' if split else ''}</h2>{table('congressional_district', cd_link)}
-{('<p class=note>This ZIP is split between districts. A mailing address in it could be in either; '
-  '<a href="/demo?zip=' + E(code) + '">the map</a> or <code>locate_point</code> gives the district for an exact address.</p>') if split else ''}
-{officials_html(site._server().find_officials(id=z["id"]), "Elected officials", show_share=True)}
+{officials_html(officials, "Elected officials", show_share=True)}
 {gov_links_html([(f"{r['name']}", f"{r['name']}, {st['name']}", r["id"]) for r in cities[:3]] + [(r["name"], f"{r['name']}, {st['name']}", r["id"]) for r in counties[:2]])}
 {legislative_section(z['region'], table, bool(by.get('council_district')))}
 {('<h2>City council and county board districts</h2>' + table('council_district', lambda r: district_link(r["id"], local_label(r))) + '<br>' + table('county_district', lambda r: district_link(r["id"], local_label(r)))) if by.get('council_district') or by.get('county_district') else ''}
@@ -506,11 +610,12 @@ def zip_page(code: str) -> str | None:
 {mcp_box(f'related_geographies(id="us:zcta:{code}")', "Your agent can get these cities, counties, districts and precincts with their shares, and their GeoJSON boundaries, from Boundary Atlas.")}
 <p class=note>ZIP {E(code)} here is the Census Bureau's ZIP Code Tabulation Area, which approximates the USPS ZIP Code;
 PO-box-only ZIPs have none. Districts are the maps in force for the November 3, 2026 election.</p>"""
-    qa = [(f"What city and county is ZIP code {code} in?", answer)]
-    if cds:
-        qa.append((f"What congressional district is ZIP code {code} in?", answer))
+    qa = [(f"What district is ZIP code {code} in?", answer + (" " + "; ".join(leg) + "." if leg else ""))]
+    if reps:
+        qa.append((f"Who represents ZIP code {code}?", reps))
+    qa.append((f"What city and county is ZIP code {code} in?", place_answer))
     ld = [c_ld, faq_ld(qa),
-          {"@type": "Place", "name": f"ZIP Code {code}", "description": answer,
+          {"@type": "Place", "name": f"ZIP Code {code}", "description": lead,
            "address": {"@type": "PostalAddress", "postalCode": code, "addressRegion": z["region"], "addressCountry": "US",
                        **({"addressLocality": cities[0]["name"]} if cities and cities[0]["weight"] >= 0.2 else {})},
            "containedInPlace": {"@type": "State", "name": st["name"]},
@@ -598,8 +703,7 @@ def city_page(region: str, slug: str) -> str | None:
         answer += f" It spans {_join(multi)}{'' if c['region'] == 'DC' else ' districts'}."
     if single:
         answer += " " + "; ".join(single)[0].upper() + "; ".join(single)[1:] + "."
-    desc = answer if len(answer) <= 300 else answer[:297] + "…"
-    title = f"{label}: county, ZIP codes, congressional and legislative districts"
+    title = f"What district is {label} in? County, congressional and state districts, representatives, ZIP codes"
 
     def table(level: str, link=None) -> str:
         rs = by.get(level, [])
@@ -618,9 +722,13 @@ def city_page(region: str, slug: str) -> str | None:
              (str(len(zips)), "ZIP codes"), (str(len(cds)), "congressional district" + ("s" if len(cds) != 1 else ""))]
     council = local_districts_html(gid)
     offs = _without_local(site._server().find_officials(id=gid))
+    reps = reps_sentence(offs)
+    lead = answer + (" " + reps if reps else "")
+    desc = lead if len(lead) <= 300 else lead[:297] + "…"
     if council and c["region"] == "DC":   # the ward members are in the council table just below: list them once
         offs = {**offs, "officials": [o for o in offs.get("officials", []) if not is_dc_ward(o["geo_id"])]}
-    body = f"""{c_html}<h1>{E(label)}</h1><p class=lead>{E(answer)}</p>
+    body = f"""{c_html}<h1>What district is {E(label)} in?</h1><p class=lead>{E(lead)}</p>
+{address_box(c['name']) if len(cds) > 1 or multi else ''}
 {facts_html(facts)}
 <h2>County</h2>{table('county')}
 <h2>Congressional district{'s' if len(cds) != 1 else ''}</h2>{table('congressional_district', cd_link)}
@@ -633,9 +741,10 @@ living in it.</p><ul class=grid-links>{zip_items or '<li>None on record</li>'}</
 {mcp_box(f'related_geographies(id="{gid}")', f"Your agent can get {c['name']}'s counties and districts with shares, its ZIP codes (level='zcta'), and its boundary as GeoJSON (get_boundaries).")}
 <p class=note>{E(c['name'])} here is the Census Bureau's place boundary as of January 1, 2025{' (a Census-designated place, which has no municipal government)' if cdp else ''}.
 Shares are of 2020 Census population. Districts are the maps in force for the November 3, 2026 election.</p>"""
-    ld = [c_ld, faq_ld([(f"What county is {label} in?", answer),
-                        (f"What congressional district is {label} in?", answer)]),
-          {"@type": "City" if not cdp else "Place", "name": label, "description": answer,
+    ld = [c_ld, faq_ld([(f"What district is {label} in?", answer)]
+                       + ([(f"Who represents {label}?", reps)] if reps else [])
+                       + [(f"What county is {label} in?", answer)]),
+          {"@type": "City" if not cdp else "Place", "name": label, "description": lead,
            "containedInPlace": {"@type": "State", "name": st["name"]},
            **({"geo": {"@type": "GeoCoordinates", "latitude": c["lat"], "longitude": c["lon"]}} if c["lat"] else {})}]
     return layout(title, desc, f"/city/{c['region'].lower()}/{slug}", body, ld)
@@ -674,25 +783,28 @@ def cd_page(slug: str) -> str | None:
     answer = (f"{label} ({short}) {where}, and {len(zips):,} ZIP codes ({len(whole_zips):,} wholly inside it). "
               + (f"Its 2020 population was {d['population']:,}." if d["population"] else "")
               + seat + " This is the map in force for the November 3, 2026 election.")
-    title = f"{label} ({short}): counties, ZIP codes and precincts, 2026 map"
+    title = f"Who represents {short}? {label}: representative, counties, ZIP codes, 2026 map"
+    officials = site._server().find_officials(id=d["id"], state_legislators=False)
+    reps = reps_sentence(officials, f"{label} ({short})")
+    lead = f"{reps} It{answer.removeprefix(f'{label} ({short})')}" if reps else answer
     c_html, c_ld = crumbs([("Home", "/"), (st["name"], f"/state/{region.lower()}"), (short, None)])
     county_rows = "".join(f"<tr><td>{E(r['name'])}</td><td class=text-end>{pct(r['weight'])}</td></tr>" for r in counties)
     zip_items = "".join(f'<li><a href="/zip/{r["code"]}">{r["code"]}</a>{"" if r["weight"] >= 0.9995 else f" ({pct(r["weight"])})"}</li>'
                         for r in zips)
     towns = by.get("county_subdivision", [])
-    body = f"""{c_html}<h1>{E(label)} ({E(short)})</h1><p class=lead>{E(answer)}</p>
+    body = f"""{c_html}<h1>{E(label)} ({E(short)})</h1><p class=lead>{E(lead)}</p>
 {facts_html([(f"{d['population']:,}", "residents (2020 Census)"), (str(len(counties)), "counties"), (f"{len(zips):,}", "ZIP codes"), (f"{len(by.get('precinct', [])):,}", "voting precincts")])}
 <p class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="/demo?district={E(d["id"])}">See it on the map</a><a class="btn btn-outline-secondary" href="/lookup">Find a district by address</a></p>
-{officials_html(site._server().find_officials(id=d["id"], state_legislators=False), "Who represents " + short)}
+{officials_html(officials, "Who represents " + short)}
 <h2>Counties</h2><table class=table><tr><th>County</th><th class=text-end>Share of the county's residents in {E(short)}</th></tr>{county_rows}</table>
 <h2>ZIP codes</h2><p class=note>Percentages mark ZIPs only partly in {E(short)}: the share of that ZIP's residents inside it.</p>
 <ul class=grid-links>{zip_items}</ul>
 {f'<h2>Towns</h2><p>{E(_join([r["name"] for r in towns[:40]]))}{" and others" if len(towns) > 40 else ""}.</p>' if towns else ''}
 {mcp_box(f'get_boundaries(id="{d["id"]}", children_level="precinct", include_districts=True)', f"Your agent can draw every precinct in {short}, or list them with population shares (related_geographies).")}"""
-    ld = [c_ld, faq_ld([(f"What counties are in {label}?", answer)]),
-          {"@type": "AdministrativeArea", "name": f"{label} ({short})", "description": answer,
+    ld = [c_ld, faq_ld(([(f"Who represents {short}?", reps)] if reps else []) + [(f"What counties are in {label}?", answer)]),
+          {"@type": "AdministrativeArea", "name": f"{label} ({short})", "description": lead,
            "containedInPlace": {"@type": "State", "name": st["name"]}}]
-    return layout(title, answer[:300], f"/congressional-district/{slug}", body, ld)
+    return layout(title, lead if len(lead) <= 300 else lead[:297] + "…", f"/congressional-district/{slug}", body, ld)
 
 
 # ---------- state ----------

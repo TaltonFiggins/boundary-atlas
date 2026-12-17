@@ -36,7 +36,7 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from election_atlas import analytics, api, billing, boundaries, compare, demo, feedback, guides, lookup, offer, pages, privacy, site
+from election_atlas import analytics, api, billing, boundaries, compare, demo, feedback, guides, lookup, offer, pages, privacy, site, staleness
 from election_atlas.db import DB_PATH, connect, now
 from election_atlas import profiles   # demographic_profile, from its own file beside the atlas (see profiles.py)
 from election_atlas import rosters   # who holds each seat across the January 2027 change-over
@@ -393,7 +393,9 @@ def data_freshness(source_id: str | None = None, query: str | None = None, overd
     source_id: one source in full, with its notes and its refresh history (the `source_id` on any record).
     query: words to find in a source's id, name or publisher, e.g. 'precincts nj', 'Elections Canada', 'Cook County'.
     overdue_only: only the sources past their re-check date. Without source_id the answer is one page of sources
-    (limit up to 100, then offset) without their notes, with the totals and the latest refreshes."""
+    (limit up to 100, then offset) without their notes, with the totals and the latest refreshes, and `officials`:
+    how many named officials may be out of date and why (source overdue, term ended, new term begun without the
+    winners, council or county seats up on November 3, 2026), and the change-overs due in the next 60 days."""
     rows = [*db().execute("SELECT * FROM sources ORDER BY id"), *profiles.source_rows()]
     if source_id:
         one = next((s for s in rows if s["id"] == source_id), None)
@@ -404,7 +406,9 @@ def data_freshness(source_id: str | None = None, query: str | None = None, overd
             "WHERE source_id = ? ORDER BY id DESC LIMIT 10", (source_id,))]
         return {"source": _source_row(one, notes=True), "recent_refreshes": log}
     out = [_source_row(s, notes=False) for s in rows]
-    totals = {"sources": len(out), "overdue": sum(s["overdue"] for s in out)}
+    stale = staleness.cached(db())
+    totals = {"sources": len(out), "overdue": sum(s["overdue"] for s in out), "officials": stale["officials"],
+              "officials_flagged": stale["flagged"]}
     words = (query or "").lower().split()
     if words:
         def has(s: dict) -> bool:
@@ -421,6 +425,7 @@ def data_freshness(source_id: str | None = None, query: str | None = None, overd
     if offset + len(page) < len(out):
         res["next_offset"] = offset + len(page)
     if not offset:
+        res["officials"] = stale
         res["recent_refreshes"] = [_row(r) for r in db().execute(
             "SELECT source_id, started_at, finished_at, status, rows_upserted, message FROM refresh_log "
             "ORDER BY id DESC LIMIT 10")]
@@ -896,6 +901,8 @@ def lookup_address(address: str, levels: list[str] | None = None, include_offici
     try:
         geo = demo.geocode(address)
     except demo.DemoError as e:
+        if e.status == 404 and str(e) == demo.CANADA_NO_MATCH:
+            return {"error": str(e), "matched": False, "canada": True}
         if e.status == 404:
             return {"error": "The U.S. Census Geocoder found no match for that address. Check the street, city and "
                              "state, or fall back to the ZIP: get_geography('us:zcta:<zip>').", "matched": False}
@@ -928,7 +935,7 @@ def officials_for(geo_ids: list[str], today: date | None = None, point: bool = T
     out = rosters.adjust(out, geo_ids, db(), today, point)
     later = {"previous map": 1, "member-elect": 2, "undecided": 2}
     out.sort(key=lambda o: (rank.get(o["geo_id"].split(":")[1], 9), order.get(o["geo_id"], 99),
-                            later.get(o.get("status"), 0), o["name"]))
+                            rosters.office_rank(o), later.get(o.get("status"), 0), o["name"]))
     return out
 
 
@@ -960,8 +967,8 @@ def links_for(geo_ids: list[str]) -> dict[str, list[dict]]:
 @mcp.tool(title="Find elected officials", annotations=RO)
 def find_officials(id: str | None = None, lat: float | None = None, lon: float | None = None,
                    state_legislators: bool = True, local: bool = True, detail: bool = False) -> dict:
-    """Elected officials for a place, US only: members of the U.S. House and Senate, state legislators, the mayor,
-    and the city council member and county supervisor or commissioner where their district maps are on file, with
+    """Elected officials for a place, US only: members of the U.S. House and Senate, the governor, lieutenant
+    governor, attorney general and secretary of state, state legislators, the mayor, and the city council member and county supervisor or commissioner where their district maps are on file, with
     contacts.
 
     Give a geography `id` (a congressional district, state, city 'us:place:...', county, town or ZIP 'us:zcta:...')
@@ -974,7 +981,10 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     `status` 'previous map'. From January 3, 2027 the members-elect are the members. A district with no member is vacant.
     State legislators (state_legislators=True, except for a whole state, where pass it explicitly) come from Open
     States; where seats were on the November 2026 ballot a `note` gives the date the new term begins, and districts
-    redrawn for 2026 (MI, MN) are handled like Congress's.
+    redrawn for 2026 (MI, MN) are handled like Congress's. Where the November 3, 2026 winners are on file the
+    district lists them as members-elect until the new term begins (the sitting member's `note`: 'Serving until ...'),
+    and as the members from that day. Statewide officers come with the state (any point or state id) the same way:
+    the officer serving now, and the winner ('Governor-elect', `takes_office`) until their term starts.
     Mayors (local=True), of cities and, where towns and townships are the local government (NJ, PA, NY, New
     England, MI, MN, WI), of those too, come from Open States (larger cities, while their term runs) or, failing that, Wikidata
     (one current head of government, in office since 2010; their `note` says to confirm on the city's website).
@@ -993,7 +1003,7 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     shares: dict[str, float] = {}
     if lat is not None and lon is not None:
         loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg,
-                                             *(("place", "county_subdivision", *LOCAL_LEVELS) if local else ())])
+                                             *(("place", "county_subdivision", "county", *LOCAL_LEVELS) if local else ())])
         if loc.get("error"):
             return loc
         geos = [r["id"] for r in loc["results"]]   # a township's mayor only exists where townships govern
@@ -1432,8 +1442,9 @@ def main() -> None:
 
     from starlette.middleware.gzip import GZipMiddleware
     # GeoJSON compresses ~5x (a large Alaska ZIP's demo answer: 1.4 MB -> about 420 KB).
-    app = analytics.Analytics(CanonicalHost(GZipMiddleware(build_http_app(a.host),
-                         minimum_size=1024)))
+    from election_atlas.crawlers import PageGuard   # 429 for unnamed automation on place pages (crawlers.py)
+    app = analytics.Analytics(CanonicalHost(PageGuard(GZipMiddleware(build_http_app(a.host),
+                         minimum_size=1024))))
     # uvicorn would otherwise rewrite the client address from X-Forwarded-For whenever the peer is 127.0.0.1, which
     # lets a visitor pick their own demo rate-limit bucket; demo.client_ip handles proxies (DEMO_TRUST_PROXY).
     uvicorn.run(app, host=a.host, port=a.port, proxy_headers=False)

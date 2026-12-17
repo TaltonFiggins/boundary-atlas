@@ -622,8 +622,20 @@ def lookup_canada(S, rows: list[dict], lat: float, lon: float, detail: str, call
             "point": {"lat": lat, "lon": lon, "located": rows, "cards": cards, **(extra or {})}}
 
 
+CANADA = re.compile(r"(?:,|\s)\s*(?:BC|AB|SK|MB|ON|QC|NB|NS|PE|NL|YT|NT|NU)\.?(?:\s+[A-Z]\d[A-Z]\s?\d[A-Z]\d)?(?:,?\s*Canada)?\s*$"
+                    r"|\b[A-Z]\d[A-Z]\s?\d[A-Z]\d(?:,?\s*Canada)?\s*$|,\s*Canada\s*$|\b(?:British Columbia|Alberta|"
+                    r"Saskatchewan|Manitoba|Ontario|Qu[eé]bec|New Brunswick|Nova Scotia|Prince Edward Island|"
+                    r"Newfoundland(?: and Labrador)?|Yukon|Northwest Territories|Nunavut)\b(?:\s+[A-Z]\d[A-Z]\s?\d[A-Z]\d)?\s*$",
+                    re.I)
+CANADA_NO_MATCH = ("That looks like a Canadian address. Typed addresses are US only; in Canada, look up a "
+                   "point (lat, lon) instead, or use the Use my location button on /lookup.")
+
+
 def geocode(address: str) -> dict:
-    """US Census Geocoder (free, no key): one-line address -> matched address and lat/lon."""
+    """US Census Geocoder (free, no key): one-line address -> matched address and lat/lon. A Canadian address is
+    refused before it is sent: the Census geocoder would match it to a US street of the same name."""
+    if CANADA.search(address):
+        raise DemoError(CANADA_NO_MATCH, 404)
     q = urllib.parse.urlencode({"address": address, "benchmark": "Public_AR_Current", "format": "json"})
     req = urllib.request.Request(f"{GEOCODER}?{q}", headers={"User-Agent": "boundary-atlas-demo/0.2"})
     try:

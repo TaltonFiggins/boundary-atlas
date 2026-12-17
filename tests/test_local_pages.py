@@ -371,7 +371,7 @@ def test_visits_to_district_pages_are_counted_apart(tmp_path, monkeypatch):
     app = analytics.Analytics(server.OpenAccess(
         server.mcp.streamable_http_app(stateless_http=True, json_response=True, host="0.0.0.0")))
     browser = {"user-agent": "Mozilla/5.0", "accept-language": "en-US,en;q=0.9", "sec-fetch-mode": "navigate",
-               "sec-fetch-dest": "document"}
+               "sec-fetch-dest": "document", "referer": "https://www.google.com/"}   # counted at once, not on a ping
     with TestClient(app, base_url="https://boundarymcp.com", client=("198.51.100.21", 1234)) as c:
         for path in ("/city/nj/newark/ward-1", "/county/nj/essex/district-3", "/county/nj/essex", "/city/nj/newark"):
             assert c.get(path, headers=browser).status_code == 200
