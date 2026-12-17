@@ -519,3 +519,52 @@ def test_county_wide_official_shown_at_a_point(atlas, monkeypatch):
                         source_id="roster-local-officials-2026"))
     out = server.find_officials(lat=40.7, lon=-74.2)
     assert ("County Executive", "Exec E") in [(o["office"], o["name"]) for o in out["officials"]]
+
+
+def test_canadian_members_at_a_point_and_by_district(atlas, monkeypatch, tmp_path):
+    from election_atlas import server
+    monkeypatch.setattr(server, "db", lambda: atlas)
+    for gid, level, code, name in (("ca:province:35", "province", "35", "Ontario"),
+                                   ("ca:federal_electoral_district:35112", "federal_electoral_district", "35112",
+                                    "University—Rosedale"),
+                                   ("ca:provincial_electoral_district:35-101", "provincial_electoral_district", "101",
+                                    "University—Rosedale")):
+        atlas.execute("INSERT INTO geographies (id, country, level, code, name, parent_id, region, source_id, "
+                      "updated_at) VALUES (?, 'CA', ?, ?, ?, 'ca:province:35', 'ON', 'src', '2026-12-17')",
+                      (gid, level, code, name))
+    p = tmp_path / "canada_officials.csv"
+    p.write_text("geo_id,office,name,party,status,term_start,term_end,website,contact_url,phone,source_url,checked,"
+                 "notes,source_id\n"
+                 "ca:federal_electoral_district:35112,Member of Parliament,Danielle Martin,Liberal,serving,2026-04-13,,,,,"
+                 "https://www.ourcommons.ca/Members/en/search,2026-12-17,,ca-house-of-commons-members\n"
+                 "ca:provincial_electoral_district:35-101,Member of Provincial Parliament,Jessica Bell,NDP,serving,,,,,,"
+                 "https://www.ola.org,2026-12-17,,opennorth-represent\n"
+                 "ca:provincial_electoral_district:35-101,Member of Provincial Parliament,Nobody,,serving,,,,,,,"
+                 "2026-12-17,,made-up-source\n")
+    n, problems = ingest.load_officials(atlas, inputs=tmp_path)
+    assert n == 2 and len(problems) == 1
+    assert atlas.execute("SELECT id FROM sources WHERE id = 'ca-house-of-commons-members'").fetchone()
+    monkeypatch.setattr(server, "locate_point", lambda lat, lon, levels: {"results": [
+        {"id": g} for g in ("ca:federal_electoral_district:35112", "ca:provincial_electoral_district:35-101")
+        if g.split(":")[1] in levels]})
+    out = server.find_officials(lat=43.66, lon=-79.39)
+    assert [(o["office"], o["name"]) for o in out["officials"]] == [
+        ("Member of Parliament", "Danielle Martin"), ("Member of Provincial Parliament", "Jessica Bell")]
+    assert [o["name"] for o in server.find_officials(id="ca:province:35")["officials"]] == [
+        "Danielle Martin", "Jessica Bell"]
+    assert [o["name"] for o in server.find_officials(id="ca:federal_electoral_district:35112")["officials"]] == [
+        "Danielle Martin"]
+
+
+def test_local_member_staying_on_is_not_serving_until(atlas):
+    src = "roster-local-officials-2026"
+    for i, (name, status, start, end) in enumerate((("Leaving L", "serving", None, "2027-01-01"),
+                                                    ("Staying S", "serving", None, None),
+                                                    ("Winner W", "elected", "2027-01-01", None))):
+        _roster(atlas, dict(id=f"c{i}", geo_id="us:place:3451000", office="Borough Council Member", name=name,
+                            status=status, term_start=start, term_end=end, source_id=src))
+    out = {o["name"]: o for o in _view(atlas, ["us:place:3451000"], date(2026, 12, 20))}
+    assert "Serving until January 1, 2027" in out["Leaving L"]["note"]
+    assert "Serving until" not in (out["Staying S"].get("note") or "")
+    after = [o["name"] for o in _view(atlas, ["us:place:3451000"], date(2027, 1, 2))]
+    assert sorted(after) == ["Staying S", "Winner W"]

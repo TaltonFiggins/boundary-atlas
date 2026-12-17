@@ -199,6 +199,34 @@ SOURCES = {
         vintage="Serving December 2026, with winners not yet seated", refresh_interval_days=30,
         notes="Corrections where the list on file is out of date: each row replaces everyone on file for the same "
               "office in the same place or district (an at-large body is listed in full)."),
+    "ca-house-of-commons-members": dict(
+        name="Members of the House of Commons of Canada, by riding",
+        publisher="House of Commons of Canada",
+        url="https://www.ourcommons.ca/Members/en/search",
+        license="Public record; reproduced with acknowledgement of the House of Commons",
+        license_url="https://www.ourcommons.ca/en/important-notices",
+        attribution="Members of Parliament: House of Commons of Canada",
+        vintage="Current members (45th Parliament), with the date each took their seat", refresh_interval_days=14,
+        notes="Read from the House's own member list (XML export) and matched to the 2023 representation order ridings "
+              "by name, or through Open North's district code where a riding was renamed."),
+    "ca-assnat-members": dict(
+        name="Members of the National Assembly of Quebec, by riding",
+        publisher="Assemblée nationale du Québec",
+        url="https://www.assnat.qc.ca/en/deputes/index.html",
+        license="Public record (assnat.qc.ca)",
+        attribution="Quebec members: Assemblée nationale du Québec",
+        vintage="Members elected at the general election of October 5, 2026", refresh_interval_days=14,
+        notes="Read from the Assembly's list of members."),
+    "opennorth-represent": dict(
+        name="Members of provincial and territorial legislatures (ON, BC, AB, SK, MB, NB, NS, PE, NT)",
+        publisher="Open North (Represent API), copying each legislature's member page",
+        url="https://represent.opennorth.ca/",
+        license="Public record (legislature websites), compiled by Open North",
+        license_url="https://represent.opennorth.ca/api/",
+        attribution="Provincial members: Open North Represent and the legislatures' own sites",
+        vintage="Each legislature as elected at its last general election, with changes since", refresh_interval_days=30,
+        notes="Only legislatures whose list was checked against their last general election are used; Yukon and "
+              "Newfoundland and Labrador lists there predated their 2025 elections and are left out."),
 }
 
 
@@ -495,6 +523,7 @@ def term_rows(path: Path) -> list[tuple]:
 STATEWIDE_CSV = "statewide_officers.csv"
 LEG_ELECT_CSV = "state_legislators_elect.csv"
 LOCAL_CSV = "local_officials.csv"
+CANADA_CSV = "canada_officials.csv"   # written by ingest.canada_officials
 STATEWIDE_OFFICES = {"Governor": "governor", "Lieutenant Governor": "lt-governor", "Attorney General": "attorney-general",
                      "Secretary of State": "secretary-of-state"}
 FIPS = {usps: fips for fips, (usps, _) in STATES.items()}
@@ -596,8 +625,10 @@ def legislator_elect_rows(path: Path, geos: list[tuple[str, str, str, str]],
     return rows, problems
 
 
-def local_official_rows(path: Path, known: set[str]) -> tuple[list[tuple], list[str]]:
-    """roster_officials rows from the local corrections list.
+def local_official_rows(path: Path, known: set[str], source_id: str = "roster-local-officials-2026",
+                        prefix: str = "us:official:local") -> tuple[list[tuple], list[str]]:
+    """roster_officials rows from the local corrections list (or the Canadian list, whose rows name their source in
+    a source_id column).
 
     Columns: geo_id (the atlas place, county, council or county board district), office, name, party, status
     (serving | elect), term_start, term_end, website, contact_url, phone, source_url, checked, notes. A row replaces
@@ -618,7 +649,7 @@ def local_official_rows(path: Path, known: set[str]) -> tuple[list[tuple], list[
         start, end = _iso(r.get("term_start")), _iso(r.get("term_end"))
         if status == "elect" and not start:
             problems.append(f"line {n}: {gid} {name}: winner with no start date")
-        rid = f"us:official:local:{_slug(gid)}:{_slug(office)}:{_slug(name)}"
+        rid = f"{prefix}:{_slug(gid)}:{_slug(office)}:{_slug(name)}"
         if rid in seen:
             problems.append(f"line {n}: {rid} twice")
             continue
@@ -626,7 +657,7 @@ def local_official_rows(path: Path, known: set[str]) -> tuple[list[tuple], list[
         rows.append((rid, gid, office, name, (r.get("party") or "").strip() or None,
                      {"elect": "elected"}.get(status, status), start, end, None, (r.get("phone") or "").strip() or None,
                      (r.get("website") or "").strip() or None, (r.get("contact_url") or "").strip() or None,
-                     (r.get("notes_public") or "").strip() or None, "roster-local-officials-2026",
+                     (r.get("notes_public") or "").strip() or None, (r.get("source_id") or "").strip() or source_id,
                      (r.get("source_url") or "").strip() or None, _iso(r.get("checked")) or now()[:10]))
     return rows, problems
 
@@ -659,6 +690,16 @@ def load_officials(conn: sqlite3.Connection, geo_conn: sqlite3.Connection | None
         rows += r
         problems += p
         _source(conn, "roster-local-officials-2026", len(r), fetched=max((x[15] for x in r), default=None))
+    if (inputs / CANADA_CSV).is_file():
+        known = {g for (g,) in geo_conn.execute("SELECT id FROM geographies WHERE id LIKE 'ca:%'")}
+        r, p = local_official_rows(inputs / CANADA_CSV, known, prefix="ca:official")
+        problems += p + [f"{CANADA_CSV}: source {sid} is not described in SOURCES"
+                         for sid in sorted({x[13] for x in r} - SOURCES.keys())]
+        r = [x for x in r if x[13] in SOURCES]
+        rows += r
+        for sid in sorted({x[13] for x in r}):
+            mine = [x for x in r if x[13] == sid]
+            _source(conn, sid, len(mine), fetched=max(x[15] for x in mine))
     conn.executemany(f"INSERT INTO roster_officials VALUES ({','.join('?' * 16)})", rows)
     conn.commit()
     return len(rows), problems

@@ -60,8 +60,8 @@ district 3; list a city's with list_children), 'us:precinct:...' (the current pr
 one, else the 2020 Census VTD; check `vintage`), 'us:vtd_2020:...' (2020 VTDs kept for historical joins),
 'ca:province:35', 'ca:federal_electoral_district:35001'.
 What contains a US street address: lookup_address (address lookup is US only). A point (lat, lon), or Canada:
-locate_point. Who represents a point, district, city or ZIP: find_officials (elected officials are US only; for an
-address, lookup_address with include_officials=True). Find IDs by name with search_geographies ('Austin, TX',
+locate_point. Who represents a point, district, city or ZIP: find_officials (in Canada members of Parliament and of the
+provincial legislatures; for a US address, lookup_address with include_officials=True). Find IDs by name with search_geographies ('Austin, TX',
 'Cook County', '78701', 'TX-21').
 Cross between units that overlap with related_geographies (population shares: a ZIP's cities, counties and districts;
 a city's districts; level='zcta' lists the ZIPs in a city, county or district). Walk down the hierarchy to the units
@@ -930,7 +930,8 @@ def officials_for(geo_ids: list[str], today: date | None = None, point: bool = T
         return []
     order = {g: i for i, g in enumerate(geo_ids)}
     rank = {"place": -1, "county_subdivision": -1, "council_district": -0.6, "county_district": -0.3,
-            "congressional_district": 0, "state": 1, "state_senate_district": 2, "state_house_district": 3}
+            "congressional_district": 0, "state": 1, "state_senate_district": 2, "state_house_district": 3,
+            "federal_electoral_district": 0, "provincial_electoral_district": 2}
     out = [{k: r[k] for k in OFFICIAL_COLS if r[k] is not None} for r in rows]
     # Who holds each seat today: members-elect, previous-map members and dated notes (see rosters.py).
     out = rosters.adjust(out, geo_ids, db(), today, point)
@@ -968,7 +969,7 @@ def links_for(geo_ids: list[str]) -> dict[str, list[dict]]:
 @mcp.tool(title="Find elected officials", annotations=RO)
 def find_officials(id: str | None = None, lat: float | None = None, lon: float | None = None,
                    state_legislators: bool = True, local: bool = True, detail: bool = False) -> dict:
-    """Elected officials for a place, US only: members of the U.S. House and Senate, the governor, lieutenant
+    """Elected officials for a place in the US or Canada: in the US members of the U.S. House and Senate, the governor, lieutenant
     governor, attorney general and secretary of state, state legislators, the mayor, and the city council member and county supervisor or commissioner where their district maps are on file, with
     contacts.
 
@@ -997,13 +998,18 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     (`may_have_changed` is true where the city or county elected members on November 3, 2026).
     Sources: the @unitedstates congress-legislators dataset (CC0), Open States (public domain), Wikidata (CC0);
     members-elect from Wikipedia's 2026 House and Senate results (CC BY-SA 4.0) until official lists are loaded.
-    US only: there are no officials for Canada.
+    Canada: a point, a federal or provincial electoral district id, or a province id 'ca:province:35' gives the member
+    of Parliament (from the House of Commons' own member list) and the member of the provincial or territorial
+    legislature (Quebec from the National Assembly's list; Ontario, British Columbia, Alberta, Saskatchewan, Manitoba,
+    New Brunswick, Nova Scotia, Prince Edward Island and the Northwest Territories from Open North's copy of each
+    legislature's list). Not yet: Newfoundland and Labrador, Yukon and Nunavut members, mayors and councillors.
     detail=True adds to each member of Congress and state legislator a `detail` object (contact offices with phones, contact form, committees, term end, social links, campaign-finance totals, and the date the data was fetched) and a `detail_sources` list.
     """
     leg = ("state_senate_district", "state_house_district") if state_legislators else ()
     shares: dict[str, float] = {}
     if lat is not None and lon is not None:
-        loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg,
+        ca_leg = ("provincial_electoral_district",) if state_legislators else ()
+        loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg, "federal_electoral_district", *ca_leg,
                                              *(("place", "county_subdivision", "county", *LOCAL_LEVELS, *SCHOOL_LEVELS) if local else ())])
         if loc.get("error"):
             return loc
@@ -1012,10 +1018,19 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
         g = db().execute("SELECT id, level, region, parent_id FROM geographies WHERE id = ?", (id,)).fetchone()
         if not g:
             return {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
-        if not id.startswith("us:"):
-            return {"error": "Officials are US-only for now."}
+        if id.startswith("ca:") and g["level"] not in ("province", "federal_electoral_district",
+                                                       "provincial_electoral_district"):
+            return {"error": "For Canada, give a point (lat, lon), a federal or provincial electoral district id or a "
+                             "province id 'ca:province:..'."}
+        if not id.startswith(("us:", "ca:")):
+            return {"error": "Officials are for the US and Canada only."}
         analytics.note_region(g["region"])
-        if g["level"] == "state":
+        if g["level"] == "province":
+            levels = ("federal_electoral_district", *(("provincial_electoral_district",) if state_legislators else ()))
+            geos = [r[0] for r in db().execute(
+                f"SELECT id FROM geographies WHERE level IN ({','.join('?' * len(levels))}) AND region = ? "
+                "ORDER BY level, code", (*levels, g["region"]))]
+        elif g["level"] == "state":
             levels = ("congressional_district", *leg)
             geos = [id] + [r[0] for r in db().execute(
                 f"SELECT id FROM geographies WHERE level IN ({','.join('?' * len(levels))}) AND region = ? "

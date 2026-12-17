@@ -377,7 +377,9 @@ def _statewide(r: sqlite3.Row, rows: list[sqlite3.Row], today: date) -> dict | N
         nxt = [x for x in rows if x["geo_id"] == r["geo_id"] and x["office"] == r["office"] and x["status"] != "serving"
                and x["term_start"] and x["term_start"] > iso]
         notes = [r["note"]] if r["note"] else []
-        if nxt:
+        # a council member whose seat was not on the ballot keeps it: only a statewide officer, or a local member
+        # whose term ends when the winner's starts, is 'serving until' then
+        if nxt and (r["geo_id"].startswith("us:state:") or (r["term_end"] and r["term_end"] <= nxt[0]["term_start"])):
             notes.append(f"Serving until {long_date(nxt[0]['term_start'])}.")
         if notes:
             o["note"] = " ".join(notes)

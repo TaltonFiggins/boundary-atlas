@@ -389,7 +389,7 @@ def test_tool_descriptions_say_what_people_search_for():
         "search_geographies", "lookup_address", "locate_point", "find_officials", "list_children", "related_geographies")}
     first = {n: d.split(". ")[0] for n, d in doc.items()}
     assert "US only" in first["lookup_address"] and "Address lookup" in first["lookup_address"]
-    assert "US only" in first["find_officials"] and "Elected officials" in first["find_officials"]
+    assert "US or Canada" in first["find_officials"] and "Elected officials" in first["find_officials"]
     assert first["list_children"].startswith("Hierarchy:") and "related_geographies" in doc["list_children"]
     assert first["related_geographies"].startswith("Crosswalk:") and "list_children" in doc["related_geographies"]
     for words in ("congressional district", "state legislative district", "voting precinct", "ZIP code",
