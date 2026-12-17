@@ -495,6 +495,7 @@ SNAP_M = 1000.0                    # locate_point: fall back to the nearest shap
 # City council and county board districts exist only for some cities and counties, so a point outside them is not
 # "just off the edge" of one: never snapped to the nearest, and reported only when the point's own city/county has them.
 LOCAL_LEVELS = ("council_district", "county_district")
+SCHOOL_LEVELS = ("school_district_unified", "school_district_elementary", "school_district_secondary")  # boards in the corrections list
 LOCAL_PARENT = {"council_district": ("place", "county", "county_subdivision"), "county_district": ("county",)}
 # a consolidated city-county's council (Honolulu, Baton Rouge) hangs off the county; a town or township with no
 # Census place of its own (Trumbull CT, Abington Township PA) holds its council districts itself
@@ -1003,7 +1004,7 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     shares: dict[str, float] = {}
     if lat is not None and lon is not None:
         loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg,
-                                             *(("place", "county_subdivision", "county", *LOCAL_LEVELS) if local else ())])
+                                             *(("place", "county_subdivision", "county", *LOCAL_LEVELS, *SCHOOL_LEVELS) if local else ())])
         if loc.get("error"):
             return loc
         geos = [r["id"] for r in loc["results"]]   # a township's mayor only exists where townships govern
