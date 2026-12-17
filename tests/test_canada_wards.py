@@ -26,3 +26,15 @@ def test_montreal_districts_keep_their_borough():
     (w,) = wards(mtl, data)
     assert (w["code"], w["name"], w["borough"]) == ("92", "Claude-Ryan", "Outremont")
     assert ward_code(" 007 ") == "7"
+
+
+def test_ward_codes_from_labels_and_names():
+    assert ward_code("WARD 5") == "5" and ward_code("Ward 07") == "7"
+    assert ward_code("O-day'min") == "o-day-min" and ward_code("Métis") == "metis"
+
+
+def test_named_wards_keep_their_own_name():
+    edm = next(c for c in CITIES if c["key"] == "edmonton")
+    data = {"features": [{"properties": {"name_1": "papastew", "name_2": "papastew Ward"}, "geometry": _sq(0)}]}
+    (w,) = wards(edm, data)
+    assert (w["code"], w["name"]) == ("papastew", "papastew Ward")

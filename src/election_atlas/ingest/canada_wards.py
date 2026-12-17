@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
+import unicodedata
 import sys
 from pathlib import Path
 
@@ -50,6 +52,38 @@ CITIES = [
      "label": "Ward", "body": "Calgary City Council", "title": "Councillor",
      "publisher": "City of Calgary (Open Calgary)", "license": "Open Government Licence – City of Calgary",
      "vintage": "Wards in force for the 2025-10-20 election"},
+    {"key": "ottawa", "csd": "3506008", "region": "ON", "province": "Ontario", "city": "Ottawa",
+     "url": "https://maps.ottawa.ca/arcgis/rest/services/Wards/MapServer/0/query?where=1%3D1&outFields=*&outSR=4326"
+            "&f=geojson",
+     "page": "https://open.ottawa.ca/datasets/925dfae1c59a45f6b1f643366ce74b37", "field": "WARD_NUM",
+     "name_field": "WARD_NAME_EN", "wards": 24, "label": "Ward", "body": "Ottawa City Council", "title": "Councillor",
+     "publisher": "City of Ottawa (Open Ottawa)", "license": "Open Government Licence – City of Ottawa v2.0",
+     "vintage": "Wards 2026-2030 (By-law 2021-3 as amended by By-law 2025-5), used for the 2026-10-26 election"},
+    {"key": "edmonton", "csd": "4811061", "region": "AB", "province": "Alberta", "city": "Edmonton",
+     "url": None, "page": "https://data.edmonton.ca/", "field": "name_1", "name_field": "name_2", "named": True,
+     "wards": 12, "label": "Ward", "body": "Edmonton City Council", "title": "Councillor",
+     "publisher": "City of Edmonton (Open Data)", "license": "City of Edmonton Open Data Terms of Use",
+     "vintage": "Named wards in force since 2021-10-18, used for the 2025-10-20 election"},
+    {"key": "mississauga", "csd": "3521005", "region": "ON", "province": "Ontario", "city": "Mississauga",
+     "url": None, "page": "https://data.mississauga.ca/", "field": "WARD", "name_field": None, "wards": 11,
+     "label": "Ward", "body": "Mississauga City Council", "title": "Councillor",
+     "publisher": "City of Mississauga (Open Data)", "license": "Open Government Licence – Mississauga",
+     "vintage": "Wards used for the 2026-10-26 election"},
+    {"key": "winnipeg", "csd": "4611040", "region": "MB", "province": "Manitoba", "city": "Winnipeg",
+     "url": "https://data.winnipeg.ca/resource/t4cg-yaxs.geojson", "page": "https://data.winnipeg.ca/d/t4cg-yaxs",
+     "field": "number", "name_field": "name", "wards": 15, "label": "Ward", "body": "Winnipeg City Council",
+     "title": "Councillor", "publisher": "City of Winnipeg (Open Data)", "license": "City of Winnipeg Open Data",
+     "vintage": "Electoral wards used for the 2026-10-28 election"},
+    {"key": "brampton", "csd": "3521010", "region": "ON", "province": "Ontario", "city": "Brampton",
+     "url": None, "page": "https://geohub.brampton.ca/", "field": "WARD", "name_field": None, "wards": 10,
+     "label": "Ward", "body": "Brampton City Council", "title": "Councillor",
+     "publisher": "City of Brampton (GeoHub)", "license": "Open Government Licence – Brampton",
+     "vintage": "Wards used for the 2026-10-26 election"},
+    {"key": "hamilton", "csd": "3525005", "region": "ON", "province": "Ontario", "city": "Hamilton",
+     "url": None, "page": "https://open.hamilton.ca/", "field": "WARD", "name_field": None, "wards": 15,
+     "label": "Ward", "body": "Hamilton City Council", "title": "Councillor",
+     "publisher": "City of Hamilton (Open Hamilton)", "license": "Open Government Licence – Hamilton",
+     "vintage": "Wards used for the 2026-10-26 election"},
 ]
 
 
@@ -60,8 +94,12 @@ def source_for(c: dict) -> Source:
 
 
 def ward_code(raw) -> str:
-    s = str(raw).strip()
-    return str(int(s)) if s.isdigit() else s
+    """'07' -> '7', 'WARD 5' -> '5'; a named ward ('O-day'min') -> 'o-day-min'."""
+    s = re.sub(r"(?i)^ward\s+", "", str(raw).strip())
+    if s.isdigit():
+        return str(int(s))
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
 
 
 def wards(c: dict, data: dict) -> list[dict]:
@@ -84,10 +122,10 @@ def wards(c: dict, data: dict) -> list[dict]:
         ps = parts[code]
         shape = ps[0] if len(ps) == 1 else shapely.union_all(np.array(ps, dtype=object))
         own = names.get(code)
-        if c["label"] == "Ward":
+        if c["label"] == "Ward" and not c.get("named"):
             name = f"Ward {code}" + (f" ({own})" if own else "")
         else:
-            name = own or f"{c['label']} {code}"
+            name = own or f"{c['label']} {code}"   # Montréal districts, Edmonton's named wards
         out.append({"code": code, "name": name, "borough": borough.get(code), "shape": shape})
     return out
 
@@ -143,6 +181,8 @@ def main(argv: list[str] | None = None) -> None:
     for c in CITIES:
         if a.only and c["key"] not in a.only.split(","):
             continue
+        if not a.src and not c["url"]:
+            sys.exit(f"{c['city']}: no direct download on file; save {c['key']}.geojson from {c['page']} and pass --from")
         raw = (Path(a.src) / f"{c['key']}.geojson").read_bytes() if a.src else fetch(c["url"], max_age_days=1)
         if not raw:
             print(f"{c['city']}: download failed", file=sys.stderr)
