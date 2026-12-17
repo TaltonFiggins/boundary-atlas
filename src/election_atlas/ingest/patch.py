@@ -31,7 +31,7 @@ from election_atlas.db import DB_PATH, connect, now
 
 LAYERS = {   # layer name -> the levels it owns, and the SQL LIKE patterns of the sources whose rows belong to it
     "local": {"levels": ("council_district", "county_district"),
-              "sources": ("us-council-%", "us-county-board-%", "us-local-district-%")},
+              "sources": ("us-council-%", "us-county-board-%", "us-local-district-%", "ca-council-%")},
     "census": {"levels": ("school_district_unified", "school_district_elementary", "school_district_secondary",
                           "metro_area", "tribal_area"),
                "sources": ("us-census-tiger%-unsd", "us-census-tiger%-elsd", "us-census-tiger%-scsd",

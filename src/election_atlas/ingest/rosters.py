@@ -225,8 +225,18 @@ SOURCES = {
         attribution="British Columbia members: Legislative Assembly of British Columbia",
         vintage="Members elected at the general election of October 24, 2026", refresh_interval_days=14,
         notes="Read from the Assembly's member database (the API behind its members page)."),
+    "nl-assembly-members": dict(
+        name="Members of the House of Assembly of Newfoundland and Labrador, by district",
+        publisher="House of Assembly of Newfoundland and Labrador",
+        url="https://www.assembly.nl.ca/Members/members.aspx",
+        license="Public record (assembly.nl.ca)",
+        attribution="Newfoundland and Labrador members: House of Assembly of Newfoundland and Labrador",
+        vintage="Members of the 51st General Assembly (general election of October 14, 2025)",
+        refresh_interval_days=14,
+        notes="Read from the list behind the Assembly's members page. Three members sworn in late after November 2025 "
+              "recounts; Keith Russell (Lake Melville) sits as an Independent since 2026-09-14."),
     "opennorth-represent": dict(
-        name="Members of provincial and territorial legislatures (ON, BC, AB, SK, MB, NB, NS, PE, NT)",
+        name="Members of provincial and territorial legislatures (ON, AB, SK, MB, NB, NS, PE, NT)",
         publisher="Open North (Represent API), copying each legislature's member page",
         url="https://represent.opennorth.ca/",
         license="Public record (legislature websites), compiled by Open North",

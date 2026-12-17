@@ -327,7 +327,7 @@ ROSTER_COLS = ("id", "geo_id", "office", "name", "party", "phone", "website", "c
 # The new-term sentence _state_legislators adds; replaced by a definite one where the winners are on file.
 TERM_NOTE = re.compile(r"\s*Elected before the November 2026 election[^.]*\.( Some of this chamber's seats were on the ballot\.)?")
 OFFICE_ORDER = {"U.S. Senator": 0, "Governor": 1, "Lieutenant Governor": 2, "Attorney General": 3,
-                "Secretary of State": 4}
+                "Secretary of State": 4, "Mayor": 5}   # a city: its mayor, then the council
 
 
 def office_rank(o: dict) -> int:

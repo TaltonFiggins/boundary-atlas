@@ -5,6 +5,8 @@ Sources, each read from the body itself or a list that copies it:
 - Members of Parliament: the House of Commons' own member list (XML export, current members with the date each took
   their seat), matched to the 2023 representation order districts by name, or by Open North's district code.
 - Quebec: the National Assembly's list of members (after the October 2026 general election).
+- Newfoundland and Labrador: the House of Assembly's own member list (the script behind its members page, the 51st
+  General Assembly elected October 14, 2025).
 - British Columbia: the Legislative Assembly's own member database (the API behind leg.bc.ca/members), active members
   of the newest Parliament (the 44th, elected October 24, 2026).
 - Ontario, Alberta, Saskatchewan, Manitoba, New Brunswick, Nova Scotia, Prince Edward Island and the
@@ -40,6 +42,10 @@ ASSNAT = "https://www.assnat.qc.ca/en/deputes/index.html"
 REPRESENT = "https://represent.opennorth.ca"
 BC_API = "https://api.lims.leg.bc.ca/graphql"
 BC_PAGE = "https://www.leg.bc.ca/members"
+NL_JS = "https://www.assembly.nl.ca/js/members-index.js"
+NL_PAGE = "https://www.assembly.nl.ca/Members/members.aspx"
+# The House of Assembly's spelling -> the atlas's (Elections NL's file says 'aux').
+NL_ALIAS = {"cartwrightlanseauclair": "cartwrightlanseauxclair"}
 # Represent set -> (province, office, last general election, how it was checked). Add a set only after checking its
 # members against that election (party standings, seat count): see the module's docstring.
 TRUSTED = {
@@ -175,6 +181,30 @@ def bc_rows(nodes: list[dict], peds: dict, today: str) -> tuple[list[dict], list
     return rows, problems
 
 
+NL_ROW = re.compile(r"""name:\s*'<a href="([^"]+)">([^<]+)</a>',\s*district:\s*'((?:[^'\\]|\\.)*)',\s*"""
+                    r"""party:\s*'((?:[^'\\]|\\.)*)',\s*phone:\s*'([^']*)',\s*email:\s*'(?:<a href="mailto:([^"]+)")?""")
+
+
+def nl_rows(js: str, peds: dict, today: str) -> tuple[list[dict], list[str]]:
+    """Members of the Newfoundland and Labrador House of Assembly from the list its members page loads."""
+    rows, problems = [], []
+    for url, name, riding, party, phone, email in NL_ROW.findall(js):
+        riding, party = (x.replace("\\'", "'") for x in (riding, party))
+        last, _, first = html.unescape(name).replace("\\'", "'").partition(",")
+        name = f"{first.strip()} {last.strip()}".strip()
+        key = norm(riding)
+        gid = peds.get(("NL", NL_ALIAS.get(key, key)))
+        if not gid:
+            problems.append(f"NL MHA {name}: no NL district named {riding!r}")
+            continue
+        rows.append(_row(geo_id=gid, office="Member of the House of Assembly", name=name, party=party,
+                         status="serving", website="https://www.assembly.nl.ca" + url, contact_url=_mailto(email),
+                         phone=phone, source_url=NL_PAGE, checked=today, source_id="nl-assembly-members"))
+    if len(rows) != 40:
+        problems.append(f"NL: {len(rows)} members matched, expected 40")
+    return rows, problems
+
+
 FREE_MAIL = {"gmail.com", "hotmail.com", "yahoo.com", "outlook.com"}
 
 
@@ -221,6 +251,9 @@ def build(conn: sqlite3.Connection, out: Path = OUT) -> tuple[int, list[str]]:
     rows += r
     problems += p
     r, p = bc_rows(bc_fetch(), peds, today)
+    rows += r
+    problems += p
+    r, p = nl_rows(_get(NL_JS, "nl-members.js").decode("utf-8-sig", "replace"), peds, today)
     rows += r
     problems += p
     for slug in TRUSTED:

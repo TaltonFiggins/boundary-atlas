@@ -47,7 +47,7 @@ LEVELS = {
            "school_district_unified", "school_district_elementary", "school_district_secondary", "metro_area",
            "tribal_area"],
     "CA": ["country", "province", "census_division", "census_subdivision", "federal_electoral_district",
-           "provincial_electoral_district", "polling_division", "provincial_polling_division"],
+           "provincial_electoral_district", "polling_division", "provincial_polling_division", "council_district"],
 }
 
 INSTRUCTIONS = """Boundary Atlas: US and Canadian boundaries and lookups. Cities and towns (Census places), ZIP codes
@@ -496,7 +496,7 @@ SNAP_M = 1000.0                    # locate_point: fall back to the nearest shap
 # "just off the edge" of one: never snapped to the nearest, and reported only when the point's own city/county has them.
 LOCAL_LEVELS = ("council_district", "county_district")
 SCHOOL_LEVELS = ("school_district_unified", "school_district_elementary", "school_district_secondary")  # boards in the corrections list
-LOCAL_PARENT = {"council_district": ("place", "county", "county_subdivision"), "county_district": ("county",)}
+LOCAL_PARENT = {"council_district": ("place", "county", "county_subdivision", "census_subdivision"), "county_district": ("county",)}
 # a consolidated city-county's council (Honolulu, Baton Rouge) hangs off the county; a town or township with no
 # Census place of its own (Trumbull CT, Abington Township PA) holds its council districts itself
 ALL_LEVELS = {lvl for lvls in LEVELS.values() for lvl in lvls}
@@ -1002,8 +1002,9 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     of Parliament (from the House of Commons' own member list) and the member of the provincial or territorial
     legislature (Quebec from the National Assembly's list; Ontario, British Columbia, Alberta, Saskatchewan, Manitoba,
     New Brunswick, Nova Scotia, Prince Edward Island and the Northwest Territories from Open North's copy of each
-    legislature's list), the province's premier, and the mayor of the largest cities. Not yet: Newfoundland and
-    Labrador, Yukon and Nunavut members, most mayors, and councillors.
+    legislature's list), the province's premier, the mayor of the largest cities, and the ward councillor in Toronto,
+    Montréal (with the borough mayor) and Calgary (Vancouver's council is elected at large: all ten). Not yet:
+    Newfoundland and Labrador, Yukon and Nunavut members, most mayors, and other cities' councillors.
     detail=True adds to each member of Congress and state legislator a `detail` object (contact offices with phones, contact form, committees, term end, social links, campaign-finance totals, and the date the data was fetched) and a `detail_sources` list.
     """
     leg = ("state_senate_district", "state_house_district") if state_legislators else ()
@@ -1021,9 +1022,10 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
         if not g:
             return {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
         if id.startswith("ca:") and g["level"] not in ("province", "federal_electoral_district",
-                                                       "provincial_electoral_district", "census_subdivision"):
+                                                       "provincial_electoral_district", "census_subdivision",
+                                                       "council_district"):
             return {"error": "For Canada, give a point (lat, lon), a federal or provincial electoral district id, a "
-                             "municipality (census subdivision) id or a province id 'ca:province:..'."}
+                             "municipality (census subdivision) id, a city ward id or a province id 'ca:province:..'."}
         if not id.startswith(("us:", "ca:")):
             return {"error": "Officials are for the US and Canada only."}
         analytics.note_region(g["region"])
@@ -1032,8 +1034,8 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
             geos = [id] + [r[0] for r in db().execute(
                 f"SELECT id FROM geographies WHERE level IN ({','.join('?' * len(levels))}) AND region = ? "
                 "ORDER BY level, code", (*levels, g["region"]))]
-        elif g["level"] == "census_subdivision":   # a Canadian municipality: its mayor
-            geos = [id]
+        elif g["level"] == "census_subdivision":   # a Canadian municipality: its mayor (and ward council)
+            geos = [id] + (_local_children(id) if local else [])
         elif g["level"] == "state":
             levels = ("congressional_district", *leg)
             geos = [id] + [r[0] for r in db().execute(
