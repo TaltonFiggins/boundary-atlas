@@ -568,3 +568,35 @@ def test_local_member_staying_on_is_not_serving_until(atlas):
     assert "Serving until" not in (out["Staying S"].get("note") or "")
     after = [o["name"] for o in _view(atlas, ["us:place:3451000"], date(2027, 1, 2))]
     assert sorted(after) == ["Staying S", "Winner W"]
+
+
+def test_canadian_premier_and_mayor(atlas, monkeypatch, tmp_path):
+    from election_atlas import server
+    monkeypatch.setattr(server, "db", lambda: atlas)
+    for gid, level, code, name in (("ca:province:35", "province", "35", "Ontario"),
+                                   ("ca:census_subdivision:3520005", "census_subdivision", "3520005", "Toronto"),
+                                   ("ca:federal_electoral_district:35112", "federal_electoral_district", "35112",
+                                    "University—Rosedale")):
+        atlas.execute("INSERT INTO geographies (id, country, level, code, name, parent_id, region, source_id, "
+                      "updated_at) VALUES (?, 'CA', ?, ?, ?, 'ca:province:35', 'ON', 'src', '2026-12-17')",
+                      (gid, level, code, name))
+    (tmp_path / "local_officials.csv").write_text(
+        "geo_id,office,name,party,status,term_start,term_end,website,contact_url,phone,source_url,checked,notes\n"
+        "ca:province:35,Premier,Doug Ford,PC,serving,,,,,,https://www.ontario.ca/page/premier,2026-12-17,\n"
+        "ca:census_subdivision:3520005,Mayor,Olivia Chow,,serving,,,,,,https://www.toronto.ca,2026-12-17,\n")
+    (tmp_path / "canada_officials.csv").write_text(
+        "geo_id,office,name,party,status,term_start,term_end,website,contact_url,phone,source_url,checked,notes,"
+        "source_id\nca:federal_electoral_district:35112,Member of Parliament,Danielle Martin,Liberal,serving,,,,,,"
+        "https://www.ourcommons.ca,2026-12-17,,ca-house-of-commons-members\n")
+    n, problems = ingest.load_officials(atlas, inputs=tmp_path)
+    assert n == 3 and not problems
+    monkeypatch.setattr(server, "locate_point", lambda lat, lon, levels: {"results": [
+        {"id": g} for g in ("ca:province:35", "ca:federal_electoral_district:35112", "ca:census_subdivision:3520005")
+        if g.split(":")[1] in levels]})
+    out = server.find_officials(lat=43.65, lon=-79.38)
+    assert [o["name"] for o in out["officials"]] == ["Olivia Chow", "Danielle Martin", "Doug Ford"]
+    assert out["officials"][2]["id"].startswith("ca:official:local:")
+    assert [o["name"] for o in server.find_officials(id="ca:census_subdivision:3520005")["officials"]] == [
+        "Olivia Chow"]
+    assert [o["name"] for o in server.find_officials(id="ca:province:35")["officials"]] == [
+        "Danielle Martin", "Doug Ford"]

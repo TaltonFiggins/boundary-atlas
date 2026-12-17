@@ -217,6 +217,14 @@ SOURCES = {
         attribution="Quebec members: Assemblée nationale du Québec",
         vintage="Members elected at the general election of October 5, 2026", refresh_interval_days=14,
         notes="Read from the Assembly's list of members."),
+    "bc-legislature-members": dict(
+        name="Members of the Legislative Assembly of British Columbia, by electoral district",
+        publisher="Legislative Assembly of British Columbia",
+        url="https://www.leg.bc.ca/members",
+        license="Public record (leg.bc.ca)",
+        attribution="British Columbia members: Legislative Assembly of British Columbia",
+        vintage="Members elected at the general election of October 24, 2026", refresh_interval_days=14,
+        notes="Read from the Assembly's member database (the API behind its members page)."),
     "opennorth-represent": dict(
         name="Members of provincial and territorial legislatures (ON, BC, AB, SK, MB, NB, NS, PE, NT)",
         publisher="Open North (Represent API), copying each legislature's member page",
@@ -649,7 +657,8 @@ def local_official_rows(path: Path, known: set[str], source_id: str = "roster-lo
         start, end = _iso(r.get("term_start")), _iso(r.get("term_end"))
         if status == "elect" and not start:
             problems.append(f"line {n}: {gid} {name}: winner with no start date")
-        rid = f"{prefix}:{_slug(gid)}:{_slug(office)}:{_slug(name)}"
+        pre = "ca:official:local" if gid.startswith("ca:") and prefix.startswith("us:") else prefix
+        rid = f"{pre}:{_slug(gid)}:{_slug(office)}:{_slug(name)}"
         if rid in seen:
             problems.append(f"line {n}: {rid} twice")
             continue

@@ -5,11 +5,14 @@ Sources, each read from the body itself or a list that copies it:
 - Members of Parliament: the House of Commons' own member list (XML export, current members with the date each took
   their seat), matched to the 2023 representation order districts by name, or by Open North's district code.
 - Quebec: the National Assembly's list of members (after the October 2026 general election).
-- Ontario, British Columbia, Alberta, Saskatchewan, Manitoba, New Brunswick, Nova Scotia, Prince Edward Island and the
+- British Columbia: the Legislative Assembly's own member database (the API behind leg.bc.ca/members), active members
+  of the newest Parliament (the 44th, elected October 24, 2026).
+- Ontario, Alberta, Saskatchewan, Manitoba, New Brunswick, Nova Scotia, Prince Edward Island and the
   Northwest Territories: Open North's Represent API, which copies each legislature's own member page. A legislature is
   taken only if it is in TRUSTED below: each was checked by hand against its last general election (party standings
   and seat count), because Represent's copy can lag an election by a year or more (Yukon and Newfoundland and Labrador
-  still showed the assemblies elected before their autumn 2025 elections in December 2026, and municipal councils in
+  still showed the assemblies elected before their autumn 2025 elections in December 2026, and British Columbia the
+  assembly from before its October 24, 2026 election (so BC is read from the Assembly itself), and municipal councils in
   Ontario, British Columbia, Manitoba and Montreal showed the councils before their latest elections).
 
 Run: python -m election_atlas.ingest.canada_officials <atlas.db with the Canadian geographies>
@@ -35,13 +38,13 @@ HOC_XML = "https://www.ourcommons.ca/Members/en/search/XML"
 HOC_PAGE = "https://www.ourcommons.ca/Members/en/search"
 ASSNAT = "https://www.assnat.qc.ca/en/deputes/index.html"
 REPRESENT = "https://represent.opennorth.ca"
+BC_API = "https://api.lims.leg.bc.ca/graphql"
+BC_PAGE = "https://www.leg.bc.ca/members"
 # Represent set -> (province, office, last general election, how it was checked). Add a set only after checking its
 # members against that election (party standings, seat count): see the module's docstring.
 TRUSTED = {
     "ontario-legislature": ("ON", "Member of Provincial Parliament", "2025-02-27",
                             "PC 78, NDP 26, Liberal 14 of 124 seats (PC won 80 in February 2025)"),
-    "bc-legislature": ("BC", "Member of the Legislative Assembly", "2024-10-19",
-                       "NDP 47, Conservative 29 and 13 independents (Conservatives won 44 in October 2024)"),
     "alberta-legislature": ("AB", "Member of the Legislative Assembly", "2023-05-29", "UCP 47, NDP 38"),
     "saskatchewan-legislature": ("SK", "Member of the Legislative Assembly", "2024-10-28",
                                  "government 33, opposition 26 (Saskatchewan Party 34, NDP 27 in October 2024)"),
@@ -136,6 +139,42 @@ def assnat_rows(page: str, peds: dict, today: str) -> tuple[list[dict], list[str
     return rows, problems
 
 
+def _bc_post(query: str) -> dict:
+    import urllib.request
+    from .common import UA
+    req = urllib.request.Request(BC_API, data=json.dumps({"query": query}).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read())["data"]
+
+
+def bc_fetch() -> list[dict]:
+    """Active members of the newest Parliament in the BC Legislative Assembly's database."""
+    parl = _bc_post("{ allParliaments(orderBy: NUMBER_DESC, first: 1) { nodes { id number } } }")
+    pid = parl["allParliaments"]["nodes"][0]["id"]
+    return _bc_post("{ allMemberParliaments(condition: {parliamentId: %d, active: true}) { nodes { isHonourable "
+                    "legislativeEmail officePhone memberByMemberId { firstName lastName } partyByPartyId { name } "
+                    "constituencyByConstituencyId { name } } } }" % pid)["allMemberParliaments"]["nodes"]
+
+
+def bc_rows(nodes: list[dict], peds: dict, today: str) -> tuple[list[dict], list[str]]:
+    rows, problems = [], []
+    for n in nodes:
+        m, riding = n["memberByMemberId"], (n["constituencyByConstituencyId"] or {}).get("name", "")
+        name = f"{m['firstName']} {m['lastName']}".strip()
+        gid = peds.get(("BC", norm(riding)))
+        if not gid:
+            problems.append(f"BC MLA {name}: no BC district named {riding!r}")
+            continue
+        rows.append(_row(geo_id=gid, office="Member of the Legislative Assembly", name=name,
+                         party=(n["partyByPartyId"] or {}).get("name", ""), status="serving", website=BC_PAGE,
+                         contact_url=_mailto(n.get("legislativeEmail")), phone=n.get("officePhone") or "",
+                         source_url=BC_PAGE, checked=today, source_id="bc-legislature-members"))
+    if len(rows) != 93:
+        problems.append(f"BC: {len(rows)} members matched, expected 93")
+    return rows, problems
+
+
 FREE_MAIL = {"gmail.com", "hotmail.com", "yahoo.com", "outlook.com"}
 
 
@@ -179,6 +218,9 @@ def build(conn: sqlite3.Connection, out: Path = OUT) -> tuple[int, list[str]]:
     rep = lambda slug: json.loads(_get(f"{REPRESENT}/representatives/{slug}/?limit=1000", slug + ".json"))
     rows, problems = hoc_rows(_get(HOC_XML, "hoc.xml"), feds, rep("house-of-commons")["objects"], today)
     r, p = assnat_rows(_get(ASSNAT, "assnat.html").decode("utf-8", "replace"), peds, today)
+    rows += r
+    problems += p
+    r, p = bc_rows(bc_fetch(), peds, today)
     rows += r
     problems += p
     for slug in TRUSTED:

@@ -931,7 +931,7 @@ def officials_for(geo_ids: list[str], today: date | None = None, point: bool = T
     order = {g: i for i, g in enumerate(geo_ids)}
     rank = {"place": -1, "county_subdivision": -1, "council_district": -0.6, "county_district": -0.3,
             "congressional_district": 0, "state": 1, "state_senate_district": 2, "state_house_district": 3,
-            "federal_electoral_district": 0, "provincial_electoral_district": 2}
+            "federal_electoral_district": 0, "province": 1, "provincial_electoral_district": 2, "census_subdivision": -1}
     out = [{k: r[k] for k in OFFICIAL_COLS if r[k] is not None} for r in rows]
     # Who holds each seat today: members-elect, previous-map members and dated notes (see rosters.py).
     out = rosters.adjust(out, geo_ids, db(), today, point)
@@ -1002,15 +1002,17 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
     of Parliament (from the House of Commons' own member list) and the member of the provincial or territorial
     legislature (Quebec from the National Assembly's list; Ontario, British Columbia, Alberta, Saskatchewan, Manitoba,
     New Brunswick, Nova Scotia, Prince Edward Island and the Northwest Territories from Open North's copy of each
-    legislature's list). Not yet: Newfoundland and Labrador, Yukon and Nunavut members, mayors and councillors.
+    legislature's list), the province's premier, and the mayor of the largest cities. Not yet: Newfoundland and
+    Labrador, Yukon and Nunavut members, most mayors, and councillors.
     detail=True adds to each member of Congress and state legislator a `detail` object (contact offices with phones, contact form, committees, term end, social links, campaign-finance totals, and the date the data was fetched) and a `detail_sources` list.
     """
     leg = ("state_senate_district", "state_house_district") if state_legislators else ()
     shares: dict[str, float] = {}
     if lat is not None and lon is not None:
         ca_leg = ("provincial_electoral_district",) if state_legislators else ()
-        loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg, "federal_electoral_district", *ca_leg,
-                                             *(("place", "county_subdivision", "county", *LOCAL_LEVELS, *SCHOOL_LEVELS) if local else ())])
+        loc = locate_point(lat, lon, levels=["state", "congressional_district", *leg, "province", "federal_electoral_district", *ca_leg,
+                                             *(("place", "county_subdivision", "county", "census_subdivision", *LOCAL_LEVELS,
+                                                *SCHOOL_LEVELS) if local else ())])
         if loc.get("error"):
             return loc
         geos = [r["id"] for r in loc["results"]]   # a township's mayor only exists where townships govern
@@ -1019,17 +1021,19 @@ def find_officials(id: str | None = None, lat: float | None = None, lon: float |
         if not g:
             return {"error": f"No geography with id {id!r}. Use search_geographies to find IDs."}
         if id.startswith("ca:") and g["level"] not in ("province", "federal_electoral_district",
-                                                       "provincial_electoral_district"):
-            return {"error": "For Canada, give a point (lat, lon), a federal or provincial electoral district id or a "
-                             "province id 'ca:province:..'."}
+                                                       "provincial_electoral_district", "census_subdivision"):
+            return {"error": "For Canada, give a point (lat, lon), a federal or provincial electoral district id, a "
+                             "municipality (census subdivision) id or a province id 'ca:province:..'."}
         if not id.startswith(("us:", "ca:")):
             return {"error": "Officials are for the US and Canada only."}
         analytics.note_region(g["region"])
         if g["level"] == "province":
             levels = ("federal_electoral_district", *(("provincial_electoral_district",) if state_legislators else ()))
-            geos = [r[0] for r in db().execute(
+            geos = [id] + [r[0] for r in db().execute(
                 f"SELECT id FROM geographies WHERE level IN ({','.join('?' * len(levels))}) AND region = ? "
                 "ORDER BY level, code", (*levels, g["region"]))]
+        elif g["level"] == "census_subdivision":   # a Canadian municipality: its mayor
+            geos = [id]
         elif g["level"] == "state":
             levels = ("congressional_district", *leg)
             geos = [id] + [r[0] for r in db().execute(
